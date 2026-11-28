@@ -27,6 +27,9 @@ import com.viaversion.viaversion.exception.InformativeException;
 import com.viaversion.viaversion.protocols.v1_21_11to26_1.packet.ClientboundPackets26_1;
 import com.viaversion.viaversion.protocols.v1_21_11to26_1.packet.ServerboundPackets26_1;
 import io.netty.buffer.ByteBuf;
+import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandler;
+import net.raphimc.viabedrock.ViaBedrock;
 import net.raphimc.viabedrock.api.model.entity.ClientPlayerEntity;
 import net.raphimc.viabedrock.protocol.BedrockProtocol;
 import net.raphimc.viabedrock.protocol.data.enums.java.generated.BossEventOperationType;
@@ -37,6 +40,7 @@ import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.Queue;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 public class JoinGate extends StoredObject {
 
@@ -93,6 +97,22 @@ public class JoinGate extends StoredObject {
     );
     private static final EnumSet<ServerboundPackets26_1> QUEUE_SERVERBOUND_BEFORE_OPEN = EnumSet.noneOf(ServerboundPackets26_1.class);
 
+    /**
+     * Chunk streaming packets make the Java client answer immediately
+     * ({@code ServerboundChunkBatchReceivedPacket} / block change acks). If they are
+     * written before the client replaced the configuration placeholder with the play
+     * encoder, Netty throws "Pipeline has no outbound protocol configured" and the
+     * connection dies. Hold them until the outbound play encoder is installed.
+     */
+    private static final EnumSet<ClientboundPackets26_1> REQUIRE_JAVA_PLAY_ENCODER = EnumSet.of(
+            ClientboundPackets26_1.CHUNK_BATCH_START,
+            ClientboundPackets26_1.CHUNK_BATCH_FINISHED,
+            ClientboundPackets26_1.LEVEL_CHUNK_WITH_LIGHT,
+            ClientboundPackets26_1.LIGHT_UPDATE,
+            ClientboundPackets26_1.FORGET_LEVEL_CHUNK,
+            ClientboundPackets26_1.BLOCK_CHANGED_ACK
+    );
+
     private final Queue<ClientboundEntry> clientboundQueue = new ArrayDeque<>();
     private final Queue<ServerboundEntry> serverboundQueue = new ArrayDeque<>();
 
@@ -103,6 +123,9 @@ public class JoinGate extends StoredObject {
     private int playerChunkX;
     private int playerChunkZ;
     private long javaLoginSentNanos;
+    private boolean javaPlayEncoderReady;
+    private boolean javaPlayEncoderWatcherScheduled;
+    private boolean deferredPlayerChunkSend;
 
     public JoinGate(final UserConnection user) {
         super(user);
@@ -182,12 +205,81 @@ public class JoinGate extends StoredObject {
         if (!this.atLeastJoinPhase(JoinPhase.LOGIN_SENT) || !this.playerChunkReady || this.atLeastJoinPhase(JoinPhase.PLAYER_CHUNK_SENT)) {
             return;
         }
+        if (!this.javaPlayEncoderReady) {
+            this.deferredPlayerChunkSend = true;
+            this.ensureJavaPlayEncoderWatcher();
+            return;
+        }
+        this.deferredPlayerChunkSend = false;
+        this.sendReadyPlayerChunkNow();
+    }
+
+    private void sendReadyPlayerChunkNow() {
+        if (!this.atLeastJoinPhase(JoinPhase.LOGIN_SENT) || !this.playerChunkReady || this.atLeastJoinPhase(JoinPhase.PLAYER_CHUNK_SENT)) {
+            return;
+        }
 
         final ChunkTracker chunkTracker = this.user().get(ChunkTracker.class);
         if (chunkTracker != null) {
             chunkTracker.alignCenterToClientPlayer();
             chunkTracker.sendCurrentCacheSettingsToJava();
             chunkTracker.sendChunk(this.playerChunkX, this.playerChunkZ);
+        }
+    }
+
+    private void ensureJavaPlayEncoderWatcher() {
+        if (this.javaPlayEncoderWatcherScheduled) {
+            return;
+        }
+        this.javaPlayEncoderWatcherScheduled = true;
+        this.pollJavaPlayEncoder(0);
+    }
+
+    private void pollJavaPlayEncoder(final int attempt) {
+        final Channel channel = this.user().getChannel();
+        if (channel == null || !channel.isActive()) {
+            this.javaPlayEncoderWatcherScheduled = false;
+            return;
+        }
+        final Runnable check = () -> {
+            if (this.isJavaPlayEncoderReady(channel)) {
+                this.javaPlayEncoderReady = true;
+                this.javaPlayEncoderWatcherScheduled = false;
+                this.flushClientboundQueue();
+                if (this.deferredPlayerChunkSend) {
+                    this.deferredPlayerChunkSend = false;
+                    this.sendReadyPlayerChunkNow();
+                }
+                return;
+            }
+            if (attempt >= 200) { // 10s fallback: never stall the join forever.
+                this.javaPlayEncoderReady = true;
+                this.javaPlayEncoderWatcherScheduled = false;
+                this.flushClientboundQueue();
+                if (this.deferredPlayerChunkSend) {
+                    this.deferredPlayerChunkSend = false;
+                    this.sendReadyPlayerChunkNow();
+                }
+                return;
+            }
+            channel.eventLoop().schedule(() -> this.pollJavaPlayEncoder(attempt + 1), 50L, TimeUnit.MILLISECONDS);
+        };
+        if (channel.eventLoop().inEventLoop()) {
+            check.run();
+        } else {
+            channel.eventLoop().execute(check);
+        }
+    }
+
+    private boolean isJavaPlayEncoderReady(final Channel channel) {
+        try {
+            final ChannelHandler encoder = channel.pipeline().get("encoder");
+            if (encoder == null) {
+                return true;
+            }
+            return !encoder.getClass().getName().contains("UnconfiguredPipelineHandler");
+        } catch (Throwable ignored) {
+            return true;
         }
     }
 
@@ -226,6 +318,12 @@ public class JoinGate extends StoredObject {
         }
         if (!this.atLeastJoinPhase(JoinPhase.LOGIN_SENT) && DROP_CLIENTBOUND_BEFORE_LOGIN.contains(packet)) {
             return true;
+        }
+        if (this.atLeastJoinPhase(JoinPhase.LOGIN_SENT)
+                && REQUIRE_JAVA_PLAY_ENCODER.contains(packet)
+                && !this.javaPlayEncoderReady) {
+            this.ensureJavaPlayEncoderWatcher();
+            return this.queueClientbound(packet, wrapper);
         }
         if (this.atLeastJoinPhase(JoinPhase.LOGIN_SENT) && PASS_CLIENTBOUND_BEFORE_OPEN.contains(packet)) {
             return false;
