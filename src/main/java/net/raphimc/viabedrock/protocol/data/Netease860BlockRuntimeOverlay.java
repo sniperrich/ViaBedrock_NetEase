@@ -24,9 +24,12 @@ import com.viaversion.viaversion.libs.gson.JsonArray;
 import com.viaversion.viaversion.libs.gson.JsonElement;
 import com.viaversion.viaversion.libs.gson.JsonObject;
 import net.raphimc.viabedrock.api.model.BedrockBlockState;
+import net.raphimc.viabedrock.api.util.HashedPaletteComparator;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * MOT {@code runtime_block_states_netease_860.dat} 的覆盖层。
@@ -38,12 +41,16 @@ import java.util.List;
 public final class Netease860BlockRuntimeOverlay {
 
     /**
-     * 该覆盖层替换原版的顺序 id 顺序，因此只在服务端下发顺序 id 且仍
-     * 提供网易 860 调色板时生效。MOT 从 898 起改用标准 V1_21_111 调色板。
+     * 旧网易协议使用固定顺序表，自定义状态从表尾追加。
      */
     public static boolean applies(final boolean emulateNetEase, final int protocol, final boolean hashedRuntimeBlockIds) {
         return !hashedRuntimeBlockIds
                 && NetEaseWire.applies(emulateNetEase, protocol, NetEaseDeviation.SEQUENTIAL_BLOCK_PALETTE_OVERLAY);
+    }
+
+    public static boolean usesInsertedCustomStates(final boolean emulateNetEase, final int protocol,
+                                                 final boolean hashedRuntimeBlockIds) {
+        return emulateNetEase && protocol == NetEaseProtocolProfile.V1_21_130.protocolVersion() && !hashedRuntimeBlockIds;
     }
 
     public record ExtraState(String name, int networkId, int runtimeId) {
@@ -63,16 +70,19 @@ public final class Netease860BlockRuntimeOverlay {
 
     private final Int2IntMap hashedToSequential;
     private final List<ExtraState> extraStates;
+    private final List<NameRun> vanillaNameOrder;
 
-    private Netease860BlockRuntimeOverlay(final Int2IntMap hashedToSequential, final List<ExtraState> extraStates) {
+    private Netease860BlockRuntimeOverlay(final Int2IntMap hashedToSequential, final List<ExtraState> extraStates,
+                                         final List<NameRun> vanillaNameOrder) {
         this.hashedToSequential = hashedToSequential;
         this.extraStates = extraStates;
+        this.vanillaNameOrder = vanillaNameOrder;
     }
 
     public static Netease860BlockRuntimeOverlay empty() {
         final Int2IntMap map = new Int2IntOpenHashMap();
         map.defaultReturnValue(-1);
-        return new Netease860BlockRuntimeOverlay(map, List.of());
+        return new Netease860BlockRuntimeOverlay(map, List.of(), List.of());
     }
 
     public static Netease860BlockRuntimeOverlay parse(final JsonObject json) {
@@ -100,7 +110,15 @@ public final class Netease860BlockRuntimeOverlay {
                 ));
             }
         }
-        return new Netease860BlockRuntimeOverlay(map, List.copyOf(extras));
+        final List<NameRun> nameOrder = new ArrayList<>();
+        final JsonArray runs = json.getAsJsonArray("vanillaNameOrder");
+        if (runs != null) {
+            for (JsonElement entry : runs) {
+                final JsonArray run = entry.getAsJsonArray();
+                nameOrder.add(new NameRun(run.get(0).getAsString(), run.get(1).getAsInt()));
+            }
+        }
+        return new Netease860BlockRuntimeOverlay(map, List.copyOf(extras), List.copyOf(nameOrder));
     }
 
     public Int2IntMap hashedToSequential() {
@@ -132,5 +150,69 @@ public final class Netease860BlockRuntimeOverlay {
             }
         }
         return next;
+    }
+
+    public DynamicRuntimeIds withInsertedCustomStates(final List<BedrockBlockState> orderedCustomStates) {
+        if (this.vanillaNameOrder.isEmpty()) {
+            throw new IllegalStateException("Missing NetEase sequential block identifier order");
+        }
+
+        final int vanillaCount = this.nextCustomSequentialId();
+        final int[] insertions = new int[vanillaCount + 1];
+        final Map<BedrockBlockState, Integer> customIds = new HashMap<>();
+        for (BedrockBlockState state : orderedCustomStates) {
+            final int slot = this.findCustomInsertionPoint(state.namespacedIdentifier(), vanillaCount);
+            customIds.put(state, slot + customIds.size());
+            insertions[slot]++;
+        }
+
+        final int[] vanillaIds = new int[vanillaCount];
+        int inserted = 0;
+        for (int ordinal = 0; ordinal < vanillaCount; ordinal++) {
+            inserted += insertions[ordinal];
+            vanillaIds[ordinal] = ordinal + inserted;
+        }
+        return new DynamicRuntimeIds(vanillaIds, customIds);
+    }
+
+    private int findCustomInsertionPoint(final String name, final int vanillaCount) {
+        int low = 0;
+        int high = this.vanillaNameOrder.size();
+        while (low < high) {
+            final int mid = (low + high) >>> 1;
+            if (HashedPaletteComparator.INSTANCE.compare(this.vanillaNameOrder.get(mid).identifier(), name) <= 0) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        return low < this.vanillaNameOrder.size() ? this.vanillaNameOrder.get(low).firstRuntimeId() : vanillaCount;
+    }
+
+    private record NameRun(String identifier, int firstRuntimeId) {
+    }
+
+    public final class DynamicRuntimeIds {
+
+        private final int[] vanillaIds;
+        private final Map<BedrockBlockState, Integer> customIds;
+
+        private DynamicRuntimeIds(final int[] vanillaIds, final Map<BedrockBlockState, Integer> customIds) {
+            this.vanillaIds = vanillaIds;
+            this.customIds = customIds;
+        }
+
+        public int runtimeId(final BedrockBlockState state) {
+            final Integer customId = this.customIds.get(state);
+            if (customId != null) {
+                return customId;
+            }
+            final var networkId = state.blockStateTag().getIntTag("network_id");
+            if (networkId == null) {
+                return -1;
+            }
+            final int baseId = Netease860BlockRuntimeOverlay.this.sequentialRuntimeId(networkId.asInt());
+            return baseId >= 0 ? this.vanillaIds[baseId] : -1;
+        }
     }
 }

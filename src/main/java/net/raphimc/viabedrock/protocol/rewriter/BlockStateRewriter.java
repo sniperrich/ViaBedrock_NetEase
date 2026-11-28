@@ -26,8 +26,6 @@ import com.viaversion.viaversion.libs.fastutil.ints.*;
 import com.viaversion.viaversion.libs.fastutil.objects.Object2ObjectMap;
 import com.viaversion.viaversion.libs.fastutil.objects.Object2ObjectOpenHashMap;
 import net.raphimc.viabedrock.ViaBedrock;
-import net.raphimc.viabedrock.protocol.data.NetEaseDeviation;
-import net.raphimc.viabedrock.protocol.data.NetEaseWire;
 import net.raphimc.viabedrock.api.chunk.blockstate.BlockStateSanitizer;
 import net.raphimc.viabedrock.api.chunk.blockstate.BlockStateUpgrader;
 import net.raphimc.viabedrock.api.model.BedrockBlockState;
@@ -101,15 +99,18 @@ public class BlockStateRewriter implements StorableObject {
         final Map<String, String> missingVanillaRuntimeExamples = new HashMap<>();
         final boolean emulateNetEase = ViaBedrock.getConfig() != null && ViaBedrock.getConfig().shouldEmulateNetEaseClient();
         final int netEaseProtocol = ViaBedrock.getConfig() != null ? ViaBedrock.getConfig().getNetEaseProtocolVersion() : 0;
+        final boolean insertCustomStates = Netease860BlockRuntimeOverlay.usesInsertedCustomStates(
+                emulateNetEase, netEaseProtocol, hashedRuntimeBlockIds);
         final Netease860BlockRuntimeOverlay netease860Overlay = Netease860BlockRuntimeOverlay.applies(
-                emulateNetEase, netEaseProtocol, hashedRuntimeBlockIds)
+                emulateNetEase, netEaseProtocol, hashedRuntimeBlockIds) || insertCustomStates
                 ? BedrockProtocol.MAPPINGS.getNetease860BlockRuntimeOverlay()
                 : Netease860BlockRuntimeOverlay.empty();
-        if (emulateNetEase && netEaseProtocol > 0 && !hashedRuntimeBlockIds
-                && !NetEaseWire.applies(emulateNetEase, netEaseProtocol, NetEaseDeviation.SEQUENTIAL_BLOCK_PALETTE_OVERLAY)) {
-            ViaBedrock.getPlatform().getLogger().log(Level.WARNING,
-                    "NetEase " + netEaseProtocol + " sent sequential block network ids; "
-                            + "MOT anchors that palette on V1_21_111, so block ids fall back to the vanilla order");
+        final Netease860BlockRuntimeOverlay.DynamicRuntimeIds dynamicRuntimeIds;
+        if (insertCustomStates) {
+            dynamicRuntimeIds = netease860Overlay.withInsertedCustomStates(
+                    bedrockBlockStates.stream().filter(customRuntimeStates::contains).toList());
+        } else {
+            dynamicRuntimeIds = null;
         }
         int nextCustomSequentialId = netease860Overlay.nextCustomSequentialId();
 
@@ -122,6 +123,11 @@ public class BlockStateRewriter implements StorableObject {
                     throw new IllegalStateException("Missing network_id for hashed block state " + bedrockBlockState.toBlockStateString());
                 }
                 bedrockId = networkId.asInt();
+            } else if (dynamicRuntimeIds != null) {
+                bedrockId = dynamicRuntimeIds.runtimeId(bedrockBlockState);
+                if (bedrockId < 0) {
+                    continue;
+                }
             } else if (!netease860Overlay.isEmpty()) {
                 final var networkId = bedrockBlockState.blockStateTag().getIntTag("network_id");
                 if (networkId != null) {
@@ -135,7 +141,8 @@ public class BlockStateRewriter implements StorableObject {
             }
             if (hashedRuntimeBlockIds && this.blockStateMappings.containsValue(bedrockId)) {
                 bedrockId++; // 基岩客户端在发生冲突时会递增哈希值
-            } else if (!hashedRuntimeBlockIds && !netease860Overlay.isEmpty() && this.blockStateMappings.containsValue(bedrockId)) {
+            } else if (dynamicRuntimeIds == null && !hashedRuntimeBlockIds
+                    && !netease860Overlay.isEmpty() && this.blockStateMappings.containsValue(bedrockId)) {
                 while (this.blockStateMappings.containsValue(nextCustomSequentialId)) {
                     nextCustomSequentialId++;
                 }
