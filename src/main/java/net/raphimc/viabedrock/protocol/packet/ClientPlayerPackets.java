@@ -393,7 +393,7 @@ public class ClientPlayerPackets {
                 return;
             }
             final Position3f position = wrapper.read(BedrockTypes.POSITION_3F); // 位置
-            wrapper.read(BedrockTypes.POSITION_3F); // 位置增量
+            final Position3f velocity = wrapper.read(BedrockTypes.POSITION_3F); // 权威修正速度
             wrapper.read(BedrockTypes.POSITION_2F); // 载具旋转
             if (wrapper.read(Types.BOOLEAN)) {
                 wrapper.read(BedrockTypes.FLOAT_LE); // 载具角速度
@@ -408,9 +408,14 @@ public class ClientPlayerPackets {
                         return;
                     }
 
+                    if (!Float.isFinite(position.x()) || !Float.isFinite(position.y()) || !Float.isFinite(position.z())
+                            || !Float.isFinite(velocity.x()) || !Float.isFinite(velocity.y()) || !Float.isFinite(velocity.z())) {
+                        wrapper.cancel();
+                        return;
+                    }
                     clientPlayer.setPositionFromServer(position);
                     clientPlayer.setOnGround(onGround);
-                    clientPlayer.writePlayerPositionPacketToClient(wrapper, Relative.union(Relative.ROTATION, Relative.VELOCITY), true);
+                    clientPlayer.writePlayerPositionPacketToClient(wrapper, Relative.ROTATION, true, velocity);
                 }
                 case Vehicle -> wrapper.cancel();
                 default -> throw new IllegalStateException("Unhandled RewindType: " + rewindType);

@@ -73,6 +73,7 @@ public class ClientPlayerEntity extends PlayerEntity {
 
     // 位置同步
     private int pendingTeleportId;
+    private int expectedServerTeleportId;
     private boolean waitingForPositionSync;
     // 当前正在等待客户端确认的位置同步包所用的传送 id（0 表示没有）。
     // 它与 pendingTeleportId 分开保存，后者会被每一个发出的位置包覆写，因此在同步确认到达前
@@ -198,8 +199,15 @@ public class ClientPlayerEntity extends PlayerEntity {
     }
 
     public void writePlayerPositionPacketToClient(final PacketWrapper wrapper, final Set<Relative> relatives, final boolean fakeTeleport) {
+        this.writePlayerPositionPacketToClient(wrapper, relatives, fakeTeleport, Position3f.ZERO);
+    }
+
+    public void writePlayerPositionPacketToClient(final PacketWrapper wrapper, final Set<Relative> relatives, final boolean fakeTeleport, final Position3f velocity) {
         this.javaPosition = null;
         this.pendingTeleportId = TELEPORT_ID.getAndIncrement();
+        if (!fakeTeleport) {
+            this.expectedServerTeleportId = this.pendingTeleportId;
+        }
 
         if (this.prepareJavaMovementPositionCache()) {
             this.javaMovementPositionCache.issueTeleport(this.pendingTeleportId * (fakeTeleport ? -1 : 1),
@@ -211,9 +219,9 @@ public class ClientPlayerEntity extends PlayerEntity {
         wrapper.write(Types.DOUBLE, relatives.contains(Relative.X) ? 0D : (double) this.position.x()); // x
         wrapper.write(Types.DOUBLE, relatives.contains(Relative.Y) ? 0D : (double) (this.position.y() - this.eyeOffset())); // y
         wrapper.write(Types.DOUBLE, relatives.contains(Relative.Z) ? 0D : (double) this.position.z()); // z
-        wrapper.write(Types.DOUBLE, 0D); // 速度 x
-        wrapper.write(Types.DOUBLE, 0D); // 速度 y
-        wrapper.write(Types.DOUBLE, 0D); // 速度 z
+        wrapper.write(Types.DOUBLE, (double) velocity.x()); // 速度 x
+        wrapper.write(Types.DOUBLE, (double) velocity.y()); // 速度 y
+        wrapper.write(Types.DOUBLE, (double) velocity.z()); // 速度 z
         wrapper.write(Types.FLOAT, relatives.contains(Relative.Y_ROT) ? 0F : this.rotation.y()); // 偏航角
         wrapper.write(Types.FLOAT, relatives.contains(Relative.X_ROT) ? 0F : this.rotation.x()); // 俯仰角
         wrapper.write(Types.INT, EnumUtil.getIntBitmaskFromEnumSet(relatives, Relative::ordinal)); // 标志位
@@ -371,6 +379,12 @@ public class ClientPlayerEntity extends PlayerEntity {
     }
 
     public void confirmTeleport(final int teleportId) {
+        if (teleportId == 0 || teleportId > 0 && teleportId != this.expectedServerTeleportId) {
+            return;
+        }
+        if (teleportId > 0) {
+            this.expectedServerTeleportId = 0;
+        }
         this.javaMovementPositionCache.confirmTeleport(teleportId);
         // 只要客户端确认了 id 等于或超过本次同步 id 的任意传送，就清除挂起的位置同步。
         // 传送 id 单调递增且按顺序确认，因此即使 pendingTeleportId 在发送同步到确认到达之间被覆写，
@@ -575,6 +589,7 @@ public class ClientPlayerEntity extends PlayerEntity {
     public void setDimensionChangeInfo(final DimensionChangeInfo dimensionChangeInfo) {
         this.dimensionChangeInfo = dimensionChangeInfo;
         if (dimensionChangeInfo != null) {
+            this.expectedServerTeleportId = 0;
             this.resetJavaMovementPosition();
             this.dimensionChangeStartAge = this.age; // 看门狗超时基准
         } else {

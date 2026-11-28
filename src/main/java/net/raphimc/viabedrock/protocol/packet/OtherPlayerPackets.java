@@ -40,6 +40,7 @@ import net.raphimc.viabedrock.protocol.ClientboundBedrockPackets;
 import net.raphimc.viabedrock.protocol.data.BedrockDeviation;
 import net.raphimc.viabedrock.protocol.data.BedrockWire;
 import net.raphimc.viabedrock.protocol.data.enums.bedrock.generated.GameType;
+import net.raphimc.viabedrock.protocol.data.enums.bedrock.generated.MinecraftEventing_TeleportationCause;
 import net.raphimc.viabedrock.protocol.data.enums.bedrock.generated.PlayerPositionModeComponent_PositionMode;
 import net.raphimc.viabedrock.protocol.data.enums.java.Relative;
 import net.raphimc.viabedrock.protocol.data.enums.java.generated.EquipmentSlot;
@@ -158,14 +159,15 @@ public class OtherPlayerPackets {
             final PlayerPositionModeComponent_PositionMode mode = PlayerPositionModeComponent_PositionMode.getByValue(wrapper.read(Types.BYTE), PlayerPositionModeComponent_PositionMode.OnlyHeadRot); // 模式
             final boolean onGround = wrapper.read(Types.BOOLEAN); // 是否在地面
             wrapper.read(BedrockTypes.UNSIGNED_VAR_LONG); // 所骑乘实体的运行时 ID
+            int teleportCause = 0;
             if (BedrockWire.applies(BedrockDeviation.MOVE_PLAYER_TELEPORT_FLAG)) {
                 // 2168 起传送原因/物品由外层 bool 决定，不再只看模式
                 if (wrapper.read(Types.BOOLEAN)) {
-                    wrapper.read(BedrockTypes.INT_LE); // 传送原因
+                    teleportCause = wrapper.read(BedrockTypes.INT_LE); // 传送原因
                     wrapper.read(BedrockTypes.INT_LE); // 实体类型
                 }
             } else if (mode == PlayerPositionModeComponent_PositionMode.Teleport) {
-                wrapper.read(BedrockTypes.INT_LE); // 传送原因
+                teleportCause = wrapper.read(BedrockTypes.INT_LE); // 传送原因
                 wrapper.read(BedrockTypes.INT_LE); // 实体类型
             }
             wrapper.read(BedrockTypes.UNSIGNED_VAR_LONG); // 刻
@@ -210,7 +212,11 @@ public class OtherPlayerPackets {
                 entity.setOnGround(onGround);
                 ExperimentalFeatures.dispatchEntityMoved(wrapper.user(), entity);
                 wrapper.setPacketType(ClientboundPackets26_1.PLAYER_POSITION);
-                clientPlayer.writePlayerPositionPacketToClient(wrapper, Relative.NONE, isFakeJavaTeleportForMovePlayer(mode));
+                // The server can supply a separate SetEntityMotion for a behavior correction.
+                // Keep the applied velocity unless the move is an actual relocation.
+                final boolean behavior = mode == PlayerPositionModeComponent_PositionMode.Teleport
+                        && teleportCause == MinecraftEventing_TeleportationCause.Behavior.getValue();
+                clientPlayer.writePlayerPositionPacketToClient(wrapper, behavior ? Relative.VELOCITY : Relative.NONE, isFakeJavaTeleportForMovePlayer(mode));
                 return;
             }
 
