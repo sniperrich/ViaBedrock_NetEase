@@ -2,12 +2,12 @@
 
 Protocol truth: `decompiled/nukkit-mot` encode/decode, then `decompiled/nukkitmaster` for PyRpc / ModUI. Do not treat international Bedrock wiki or Geyser palettes as MOT 860.
 
-## 2026-11-28 — Hold chunk streaming until the Java play encoder is installed
+## 2026-11-28 — Hold chunk streaming until Minecraft leaves outbound protocol configuration
 
-- **Goal:** NetEase starts streaming chunks right after `START_GAME`. ViaBedrock forwarded the first chunk batch while the Java client still had `UnconfiguredPipelineHandler$Outbound` in its pipeline, so `ClientboundChunkBatchFinished` made the client send `ServerboundChunkBatchReceived`, and Netty killed the connection with `EncoderException: Pipeline has no outbound protocol configured`.
-- **Change:** `JoinGate` now holds `CHUNK_BATCH_START`, `CHUNK_BATCH_FINISHED`, `LEVEL_CHUNK_WITH_LIGHT`, `LIGHT_UPDATE`, `FORGET_LEVEL_CHUNK` and `BLOCK_CHANGED_ACK` while the channel's `encoder` handler is still an `UnconfiguredPipelineHandler`, and defers the initial player chunk send the same way. Readiness is polled every 50 ms with a 10 s fallback, then the queued packets and the player chunk are released in order.
-- **Refs:** `JoinGate.interceptClientbound`, `JoinGate.pollJavaPlayEncoder`, `JoinGate.sendReadyPlayerChunk`.
-- **Risk:** On a pipeline that never installs a play encoder the gate falls back after 10 s. Normal joins only see a few ticks of extra latency before the first chunk.
+- **Goal:** NetEase starts streaming chunks right after `START_GAME`. ViaBedrock forwarded the first chunk batch while Minecraft still had the `outbound_config` handler installed instead of the play `encoder`, so `ClientboundChunkBatchFinished` made the client send `ServerboundChunkBatchReceived`, and Netty killed the connection with `EncoderException: Pipeline has no outbound protocol configured`.
+- **Change:** `JoinGate` holds `CHUNK_BATCH_START`, `CHUNK_BATCH_FINISHED`, `LEVEL_CHUNK_WITH_LIGHT`, `LIGHT_UPDATE`, `FORGET_LEVEL_CHUNK` and `BLOCK_CHANGED_ACK` until `pipeline.get("outbound_config")` disappears, and defers the initial player chunk send the same way. The readiness check is always re-queued with `eventLoop().execute(...)` because `FinishConfiguration` is transformed before the outbound swap finishes; when ready, only chunk-streaming packets that are allowed before the gate opens are flushed, the rest stay queued. A 10 s timeout kicks with a clear error instead of sending into an unconfigured pipeline. `JoinGateChunkOrderTest` covers the placeholder swap.
+- **Refs:** `JoinGate.interceptClientbound`, `JoinGate.pollJavaPlayEncoder`, `JoinGate.isJavaOutboundProtocolChanging`, `JoinGate.sendReadyPlayerChunk`.
+- **Risk:** Chunk streaming starts a few ticks later on normal joins. If another platform has no `outbound_config` handler the gate opens immediately, which matches vanilla behaviour.
 
 ## 2026-11-28 — Server resource packs are reported as already installed
 
