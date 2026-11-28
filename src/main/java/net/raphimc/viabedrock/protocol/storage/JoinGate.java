@@ -446,8 +446,7 @@ public class JoinGate extends StoredObject {
         final Iterator<ClientboundEntry> iterator = this.clientboundQueue.iterator();
         while (iterator.hasNext()) {
             final ClientboundEntry queuedPacket = iterator.next();
-            if (onlyChunkStreaming && (!REQUIRE_JAVA_PLAY_ENCODER.contains(queuedPacket.packet())
-                    || !PASS_CLIENTBOUND_BEFORE_OPEN.contains(queuedPacket.packet()))) {
+            if (onlyChunkStreaming && !PASS_CLIENTBOUND_BEFORE_OPEN.contains(queuedPacket.packet())) {
                 continue;
             }
             iterator.remove();
