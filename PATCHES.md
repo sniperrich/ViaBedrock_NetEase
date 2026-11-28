@@ -2,6 +2,13 @@
 
 Protocol truth: `decompiled/nukkit-mot` encode/decode, then `decompiled/nukkitmaster` for PyRpc / ModUI. Do not treat international Bedrock wiki or Geyser palettes as MOT 860.
 
+## 2026-11-28 — Server resource packs are reported as already installed
+
+- **Goal:** NetEase servers announce large resource packs whose CDN or in-protocol download often fails, and the converted Java pack can also fail to download/load, leaving the client stuck or kicked before it can join.
+- **Change:** `ResourcePackLoadStateTracker.ASSUME_RESOURCE_PACKS_INSTALLED` (default on; `-Dviabedrock.assumeResourcePacksInstalled=false` restores the old path) skips CDN/protocol downloads in `loadRequestedResourcePacks()`, answers the Bedrock side with `DownloadingFinished` right after `RESOURCE_PACKS_INFO`, and never pushes a converted pack to the Java client. Stack entries without loaded content are represented by a manifest-only placeholder so `ResourcePackStorage` still builds and `ResourcePackStackFinished` follows the normal negotiation path.
+- **Refs:** `ResourcePackPackets` (RESOURCE_PACKS_INFO branch), `ResourcePackLoadStateTracker.assumedResourcePack`.
+- **Risk:** Assets and custom block/item definitions that only exist in the pack are missing, so models/textures/UI fall back to vanilla. Turn the system property off when pack data is required.
+
 ## 2026-11-05 — NetEase deviations become one range table; unknown protocols stop falling back
 
 - **Goal:** Every NetEase layout gate was a bare `protocol >= N` constant in its own file (10 of them), and `netease.protocol-version` with an unknown value was silently rewritten to the newest profile. Adding a NetEase version meant re-deriving 10 thresholds by hand, and a 3.11 server would have been driven with 898 layouts without a log line saying so.

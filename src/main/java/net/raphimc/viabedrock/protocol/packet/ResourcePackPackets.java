@@ -150,7 +150,16 @@ public class ResourcePackPackets {
                     }
                     wrapper.user().put(loadStateTracker);
 
-                    if (ViaBedrock.getConfig().shouldTranslateResourcePacks() && wrapper.user().getProtocolInfo().protocolVersion().newerThanOrEqualTo(ProtocolVersion.v1_21_7)) {
+                    if (ResourcePackLoadStateTracker.assumesResourcePacksInstalled()) {
+                        // 网易服务端资源包下载/加载极易失败：直接声明“已安装全部资源包”，
+                        // 既不走 CDN/协议下载，也不向 Java 客户端推送转换后的资源包。
+                        wrapper.cancel();
+                        loadStateTracker.markRemoteDeliveryNotApplicable();
+                        loadStateTracker.markJavaClientDeclined();
+                        ViaBedrock.getPlatform().getLogger().log(Level.INFO,
+                                "Assuming all server resource packs are already installed; skipping download and Java delivery");
+                        finishBedrockPackDownloadsWhenReady(wrapper.user(), loadStateTracker);
+                    } else if (ViaBedrock.getConfig().shouldTranslateResourcePacks() && wrapper.user().getProtocolInfo().protocolVersion().newerThanOrEqualTo(ProtocolVersion.v1_21_7)) {
                         if (ViaBedrock.getConfig().getResourcePackDeliveryMode()
                                 == ResourcePackDeliveryMode.REMOTE) {
                             wrapper.cancel();

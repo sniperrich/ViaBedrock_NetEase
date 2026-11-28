@@ -25,6 +25,7 @@ import com.viaversion.viaversion.api.type.Types;
 import net.raphimc.viabedrock.ViaBedrock;
 import net.raphimc.viabedrock.api.resourcepack.ResourcePack;
 import net.raphimc.viabedrock.api.resourcepack.cache.PackAlias;
+import net.raphimc.viabedrock.api.resourcepack.content.InMemoryContent;
 import net.raphimc.viabedrock.api.resourcepack.content.ZipContent;
 import net.raphimc.viabedrock.api.resourcepack.http.BedrockPackDownloader;
 import net.raphimc.viabedrock.api.resourcepack.http.RemotePackServiceClient;
@@ -57,6 +58,19 @@ import java.util.function.Supplier;
 import java.util.logging.Level;
 
 public class ResourcePackLoadStateTracker extends StoredObject {
+
+    /**
+     * 网易服务端下发的资源包往往无法通过 CDN/协议下载，或体积过大导致 Java 侧下载/加载失败。
+     * 打开后直接向服务端声明“全部资源包已下载”，跳过后台下载与 Java 客户端下发；
+     * 资源包栈里缺失的条目会以空的 manifest 占位，保证运行时仍能构建。
+     * 默认开启，可用 {@code -Dviabedrock.assumeResourcePacksInstalled=false} 关闭。
+     */
+    private static final boolean ASSUME_RESOURCE_PACKS_INSTALLED =
+            Boolean.parseBoolean(System.getProperty("viabedrock.assumeResourcePacksInstalled", "true"));
+
+    public static boolean assumesResourcePacksInstalled() {
+        return ASSUME_RESOURCE_PACKS_INSTALLED;
+    }
 
     private final Map<ResourcePack.Key, Info> requests = new HashMap<>();
     private final Map<UUID, List<Info>> requestsById = new HashMap<>();
@@ -234,7 +248,7 @@ public class ResourcePackLoadStateTracker extends StoredObject {
                         }
                     }
                 }));
-            } else if (info.httpUrl() != null) {
+            } else if (!ASSUME_RESOURCE_PACKS_INSTALLED && info.httpUrl() != null) {
                 if (sharedCache) {
                     final PackAlias alias = this.getAlias(info.key());
                     final boolean trustAlias = ViaBedrock.getConfig().shouldTrustDeclaredPackAlias();
@@ -280,7 +294,7 @@ public class ResourcePackLoadStateTracker extends StoredObject {
                     connectionTracker.trackConnectionStage(legacyDownload);
                     asyncTasks.add(legacyDownload.exceptionally(e -> null));
                 }
-            } else {
+            } else if (!ASSUME_RESOURCE_PACKS_INSTALLED) {
                 downloadList.add(info.key());
             }
         }
@@ -416,6 +430,11 @@ public class ResourcePackLoadStateTracker extends StoredObject {
             final ResourcePack.Key key = keys[i];
             final ResourcePack resourcePack = this.getResourcePack(key);
             if (resourcePack == null) {
+                if (ASSUME_RESOURCE_PACKS_INSTALLED) {
+                    resourcePacks.add(assumedResourcePack(key));
+                    resolvedSubpacks.add(selectedSubpacks[i]);
+                    continue;
+                }
                 throw this.missingResourcePackException(key, sharedCache);
             }
             if (sharedCache && !this.requests.containsKey(key)
@@ -463,6 +482,19 @@ public class ResourcePackLoadStateTracker extends StoredObject {
                 + ", announcedVersionsForUuid="
                 + this.requestsById.getOrDefault(key.id(), List.of()).stream()
                 .map(info -> info.key().version()).toList() + ')');
+    }
+
+    /**
+     * 声明“已安装”模式下，为资源包栈里缺失的条目生成一个仅含 manifest 的占位包。
+     * 这样运行时能正常构建资源包存储，但不会触发下载或 Java 客户端加载。
+     */
+    private static ResourcePack assumedResourcePack(final ResourcePack.Key key) {
+        final String version = key.version().matches("\\d+(\\.\\d+){0,3}") ? key.version() : "1.0.0";
+        final String manifest = "{\"format_version\":3,\"header\":{\"name\":\"assumed-installed\",\"uuid\":\""
+                + key.id() + "\",\"version\":\"" + version + "\",\"min_engine_version\":\"1.21.0\"}}";
+        final InMemoryContent content = new InMemoryContent();
+        content.put("manifest.json", manifest.getBytes(StandardCharsets.UTF_8));
+        return new ResourcePack(content);
     }
 
     private static <T> CompletableFuture<T> submitViaWorker(final Callable<T> task) {
