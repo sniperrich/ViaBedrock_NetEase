@@ -62,6 +62,14 @@ final class SubChunkRequestTracker<O> {
         return true;
     }
 
+    int queuedCount() {
+        return this.queued.size();
+    }
+
+    int inFlightCount() {
+        return this.pending.size() + this.claimed.size();
+    }
+
     Set<Position> queuedPositions() {
         return Set.copyOf(this.queued);
     }

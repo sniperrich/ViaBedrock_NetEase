@@ -376,6 +376,18 @@ public class ChunkTracker extends StoredObject {
         unloadChunk.send(BedrockProtocol.class);
     }
 
+    public int getQueuedSubChunkCount() {
+        return this.subChunkRequests.queuedCount();
+    }
+
+    public int getPendingSubChunkCount() {
+        return this.subChunkRequests.inFlightCount();
+    }
+
+    public int getTrackedChunkCount() {
+        return this.chunks.size();
+    }
+
     public BedrockChunk getChunk(final int chunkX, final int chunkZ) {
         if (!this.isInLoadDistance(chunkX, chunkZ)) return null;
         return this.chunks.get(ChunkPosition.chunkKey(chunkX, chunkZ));
