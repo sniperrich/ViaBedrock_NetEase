@@ -19,6 +19,7 @@ package net.raphimc.viabedrock.protocol.storage;
 
 import com.viaversion.viaversion.api.connection.StoredObject;
 import com.viaversion.viaversion.api.connection.UserConnection;
+import com.viaversion.viaversion.api.minecraft.ChunkPosition;
 import com.viaversion.viaversion.api.protocol.packet.PacketSendInterceptor;
 import com.viaversion.viaversion.api.protocol.packet.PacketType;
 import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
@@ -29,6 +30,7 @@ import com.viaversion.viaversion.protocols.v1_21_11to26_1.packet.ServerboundPack
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelPipeline;
+import net.raphimc.viabedrock.ViaBedrock;
 import net.raphimc.viabedrock.api.model.entity.ClientPlayerEntity;
 import net.raphimc.viabedrock.protocol.BedrockProtocol;
 import net.raphimc.viabedrock.protocol.data.enums.java.generated.BossEventOperationType;
@@ -184,8 +186,15 @@ public class JoinGate extends StoredObject {
         }
     }
 
+    private static void logInfo(final String message) {
+        if (ViaBedrock.getPlatform() != null) {
+            ViaBedrock.getPlatform().getLogger().log(java.util.logging.Level.INFO, message);
+        }
+    }
+
     public void onPlayerLoaded() {
         this.playerLoaded = true;
+        logInfo("[JoinGate] PLAYER_LOADED received from Java client (phase=" + this.joinPhase + ")");
         this.tryOpenGate();
     }
 
@@ -218,6 +227,16 @@ public class JoinGate extends StoredObject {
 
         final ChunkTracker chunkTracker = this.user().get(ChunkTracker.class);
         if (chunkTracker != null) {
+            // Re-read the spawn column at send time: the column captured when the
+            // first player chunk arrived can already be stale (capture showed an
+            // empty (0,0) chunk being sent while the player had moved to (0,-1)).
+            final ChunkPosition playerChunk = chunkTracker.playerChunk();
+            final int storedColumnX = this.playerChunkX;
+            final int storedColumnZ = this.playerChunkZ;
+            this.playerChunkX = playerChunk.chunkX();
+            this.playerChunkZ = playerChunk.chunkZ();
+            logInfo("[JoinGate] sending initial terrain: storedColumn=(" + storedColumnX + ", " + storedColumnZ
+                    + "), spawnColumn=(" + this.playerChunkX + ", " + this.playerChunkZ + ")");
             chunkTracker.alignCenterToClientPlayer();
             chunkTracker.sendCurrentCacheSettingsToJava();
             chunkTracker.sendChunk(this.playerChunkX, this.playerChunkZ);
@@ -246,11 +265,13 @@ public class JoinGate extends StoredObject {
             if (!isJavaOutboundProtocolChanging(channel.pipeline())) {
                 this.javaPlayEncoderReady = true;
                 this.javaPlayEncoderWatcherScheduled = false;
-                this.flushClientboundQueue(!this.isOpen());
+                // Terrain first: the fresh spawn column/cache/chunk must not be
+                // followed by stale PLAYER_POSITION or cache packets still queued.
                 if (this.deferredPlayerChunkSend) {
                     this.deferredPlayerChunkSend = false;
                     this.sendReadyPlayerChunkNow();
                 }
+                this.flushPreOpenQueue();
                 return;
             }
             if (attempt >= 200) {
@@ -293,7 +314,7 @@ public class JoinGate extends StoredObject {
             return;
         }
 
-        this.flushClientboundQueue(false);
+        this.flushClientboundQueue();
         this.flushServerboundQueue();
     }
 
@@ -438,7 +459,45 @@ public class JoinGate extends StoredObject {
         }
     }
 
-    private void flushClientboundQueue(final boolean onlyChunkStreaming) {
+    private void flushPreOpenQueue() {
+        if (this.clientboundQueue.isEmpty()) {
+            return;
+        }
+
+        int droppedStale = 0;
+        int sent = 0;
+        final Iterator<ClientboundEntry> iterator = this.clientboundQueue.iterator();
+        while (iterator.hasNext()) {
+            final ClientboundEntry queuedPacket = iterator.next();
+            final ClientboundPackets26_1 packet = queuedPacket.packet();
+            if (packet == ClientboundPackets26_1.PLAYER_POSITION
+                    || packet == ClientboundPackets26_1.SET_CHUNK_CACHE_CENTER
+                    || packet == ClientboundPackets26_1.SET_CHUNK_CACHE_RADIUS) {
+                // The initial terrain send already used the newest position and
+                // cache window; replaying these now would move the client back.
+                iterator.remove();
+                queuedPacket.payload().release();
+                droppedStale++;
+                continue;
+            }
+            if (!PASS_CLIENTBOUND_BEFORE_OPEN.contains(packet)) {
+                continue;
+            }
+            iterator.remove();
+            try {
+                final PacketWrapper wrapper = PacketWrapper.create(queuedPacket.packet(), queuedPacket.payload().duplicate(), this.user());
+                wrapper.send(BedrockProtocol.class);
+                this.markQueuedBossBarAddDelivered(queuedPacket);
+                sent++;
+            } catch (InformativeException ignored) {
+            } finally {
+                queuedPacket.payload().release();
+            }
+        }
+        logInfo("[JoinGate] flushed pre-open queue: sent=" + sent + ", droppedStaleSpawnOverrides=" + droppedStale);
+    }
+
+    private void flushClientboundQueue() {
         if (this.clientboundQueue.isEmpty()) {
             return;
         }
@@ -446,9 +505,6 @@ public class JoinGate extends StoredObject {
         final Iterator<ClientboundEntry> iterator = this.clientboundQueue.iterator();
         while (iterator.hasNext()) {
             final ClientboundEntry queuedPacket = iterator.next();
-            if (onlyChunkStreaming && !PASS_CLIENTBOUND_BEFORE_OPEN.contains(queuedPacket.packet())) {
-                continue;
-            }
             iterator.remove();
             try {
                 final PacketWrapper wrapper = PacketWrapper.create(queuedPacket.packet(), queuedPacket.payload().duplicate(), this.user());

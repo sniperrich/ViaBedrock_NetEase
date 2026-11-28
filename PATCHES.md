@@ -9,6 +9,13 @@ Protocol truth: `decompiled/nukkit-mot` encode/decode, then `decompiled/nukkitma
 - **Refs:** `JoinGate.interceptClientbound`, `JoinGate.pollJavaPlayEncoder`, `JoinGate.isJavaOutboundProtocolChanging`, `JoinGate.sendReadyPlayerChunk`.
 - **Risk:** Chunk streaming starts a few ticks later on normal joins. If another platform has no `outbound_config` handler the gate opens immediately, which matches vanilla behaviour.
 
+## 2026-11-28 — Send the initial terrain with the newest spawn column
+
+- **Goal:** After the encoder gate opened, queued `PLAYER_POSITION` / `SET_CHUNK_CACHE_*` packets were flushed before the first terrain, and `sendReadyPlayerChunkNow()` reused the column recorded when the first player chunk arrived. The NetEase capture showed an empty `(0, 0)` chunk being sent while the player had already moved to `(0, -1)`, so the Java client could sit on the "loading terrain" screen even though chat and entities worked.
+- **Change:** `pollJavaPlayEncoder()` now sends the fresh terrain first and only then flushes the pre-open queue, dropping stale `PLAYER_POSITION` / `SET_CHUNK_CACHE_CENTER` / `SET_CHUNK_CACHE_RADIUS` entries instead of replaying them after the spawn batch. `sendReadyPlayerChunkNow()` re-reads `ChunkTracker.playerChunk()` at send time (new public accessor) instead of the stored column. The resulting order is Login → player position (login batch) → cache center/radius → `LEVEL_CHUNKS_LOAD_START` → spawn chunk → `CHUNK_BATCH_FINISHED`. Added `[JoinGate]` / `[ChunkTracker]` info logs for the spawn column, load-start event, batch end and `PLAYER_LOADED` so the Java receive side can be verified from `latest.log`.
+- **Refs:** `JoinGate.pollJavaPlayEncoder`, `JoinGate.flushPreOpenQueue`, `JoinGate.sendReadyPlayerChunkNow`, `ChunkTracker.playerChunk`, `ChunkTracker.sendChunkWithLight`.
+- **Risk:** Stale pre-login position/cache packets are intentionally discarded; the login batch always sends a fresh `PLAYER_POSITION` and the terrain send always sends fresh cache values.
+
 ## 2026-11-28 — Keep chunk cache center/radius behind the Java login
 
 - **Goal:** `NETWORK_CHUNK_PUBLISHER_UPDATE` / `CHUNK_RADIUS_UPDATED` were translated before the Java `LOGIN` was sent. `ClientboundSetChunkCacheRadiusPacket` then reached `ClientPacketListener.handleSetChunkCacheRadius` with `level == null`, throwing `NullPointerException` and disconnecting with the generic "network protocol error".

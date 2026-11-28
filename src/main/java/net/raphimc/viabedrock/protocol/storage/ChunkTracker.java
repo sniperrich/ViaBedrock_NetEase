@@ -933,6 +933,10 @@ public class ChunkTracker extends StoredObject {
             if (playerChunk && !this.levelChunksLoadStartSent
                     && !this.suppressJavaRuntimePacketBeforeLogin(ClientboundPackets26_1.GAME_EVENT)) {
                 this.levelChunksLoadStartSent = true;
+                if (ViaBedrock.getPlatform() != null) {
+                    ViaBedrock.getPlatform().getLogger().log(Level.INFO,
+                            "[ChunkTracker] sending LEVEL_CHUNKS_LOAD_START for spawn chunk (" + remappedChunk.getX() + ", " + remappedChunk.getZ() + ")");
+                }
                 PacketFactory.sendJavaGameEvent(this.user(), GameEventType.LEVEL_CHUNKS_LOAD_START, 0F);
             }
         }
@@ -966,6 +970,10 @@ public class ChunkTracker extends StoredObject {
         this.progressiveChunkResends.onSnapshotSent(chunkKey);
         this.markPlayerChunkSentForJoinGate(playerChunk);
         this.sendChunkBatchFinished(1);
+        if (playerChunk && ViaBedrock.getPlatform() != null) {
+            ViaBedrock.getPlatform().getLogger().log(Level.INFO,
+                    "[ChunkTracker] sent spawn chunk (" + remappedChunk.getX() + ", " + remappedChunk.getZ() + ") + CHUNK_BATCH_FINISHED");
+        }
     }
 
     private void sendChunkBatchStart(final boolean playerChunk, final int chunkX, final int chunkZ) {
@@ -1347,7 +1355,7 @@ public class ChunkTracker extends StoredObject {
         return this.playerChunk().chunkKey();
     }
 
-    private ChunkPosition playerChunk() {
+    public ChunkPosition playerChunk() {
         final EntityTracker entityTracker = this.user().get(EntityTracker.class);
         if (entityTracker == null) {
             return new ChunkPosition(this.centerX, this.centerZ);
