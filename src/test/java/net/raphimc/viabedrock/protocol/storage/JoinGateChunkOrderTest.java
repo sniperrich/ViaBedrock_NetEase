@@ -15,6 +15,7 @@ import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.connection.UserConnectionImpl;
 import com.viaversion.viaversion.protocol.packet.PacketWrapperImpl;
 import com.viaversion.viaversion.protocols.v1_21_11to26_1.packet.ClientboundPackets26_1;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -42,6 +43,16 @@ class JoinGateChunkOrderTest {
     void closeChannel() {
         this.gate.onRemove();
         this.channel.finishAndReleaseAll();
+    }
+
+    @Test
+    void minecraftTemporarilyReplacesTheEncoderWithAnOutboundConfigurationHandler() {
+        this.channel.pipeline().addLast("outbound_config", new ChannelOutboundHandlerAdapter());
+        assertNull(this.channel.pipeline().get("encoder"));
+        assertTrue(JoinGate.isJavaOutboundProtocolChanging(this.channel.pipeline()));
+
+        this.channel.pipeline().replace("outbound_config", "encoder", new ChannelOutboundHandlerAdapter());
+        assertFalse(JoinGate.isJavaOutboundProtocolChanging(this.channel.pipeline()));
     }
 
     @Test

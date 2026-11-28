@@ -28,8 +28,7 @@ import com.viaversion.viaversion.protocols.v1_21_11to26_1.packet.ClientboundPack
 import com.viaversion.viaversion.protocols.v1_21_11to26_1.packet.ServerboundPackets26_1;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
-import io.netty.channel.ChannelHandler;
-import net.raphimc.viabedrock.ViaBedrock;
+import io.netty.channel.ChannelPipeline;
 import net.raphimc.viabedrock.api.model.entity.ClientPlayerEntity;
 import net.raphimc.viabedrock.protocol.BedrockProtocol;
 import net.raphimc.viabedrock.protocol.data.enums.java.generated.BossEventOperationType;
@@ -242,45 +241,36 @@ public class JoinGate extends StoredObject {
             return;
         }
         final Runnable check = () -> {
-            if (this.isJavaPlayEncoderReady(channel)) {
+            if (!channel.isActive()) {
+                this.javaPlayEncoderWatcherScheduled = false;
+                return;
+            }
+            if (!isJavaOutboundProtocolChanging(channel.pipeline())) {
                 this.javaPlayEncoderReady = true;
                 this.javaPlayEncoderWatcherScheduled = false;
-                this.flushClientboundQueue();
+                this.flushClientboundQueue(!this.isOpen());
                 if (this.deferredPlayerChunkSend) {
                     this.deferredPlayerChunkSend = false;
                     this.sendReadyPlayerChunkNow();
                 }
                 return;
             }
-            if (attempt >= 200) { // 10s fallback: never stall the join forever.
-                this.javaPlayEncoderReady = true;
+            if (attempt >= 200) {
                 this.javaPlayEncoderWatcherScheduled = false;
-                this.flushClientboundQueue();
-                if (this.deferredPlayerChunkSend) {
-                    this.deferredPlayerChunkSend = false;
-                    this.sendReadyPlayerChunkNow();
-                }
+                BedrockProtocol.kickForIllegalState(this.user(), "Timed out waiting for the Java Play encoder");
                 return;
             }
             channel.eventLoop().schedule(() -> this.pollJavaPlayEncoder(attempt + 1), 50L, TimeUnit.MILLISECONDS);
         };
-        if (channel.eventLoop().inEventLoop()) {
-            check.run();
-        } else {
-            channel.eventLoop().execute(check);
-        }
+        // FinishConfiguration is transformed before the outbound protocol
+        // swap finishes. Check after the current packet write has unwound.
+        channel.eventLoop().execute(check);
     }
 
-    private boolean isJavaPlayEncoderReady(final Channel channel) {
-        try {
-            final ChannelHandler encoder = channel.pipeline().get("encoder");
-            if (encoder == null) {
-                return true;
-            }
-            return !encoder.getClass().getName().contains("UnconfiguredPipelineHandler");
-        } catch (Throwable ignored) {
-            return true;
-        }
+    static boolean isJavaOutboundProtocolChanging(final ChannelPipeline pipeline) {
+        // Minecraft removes "encoder" and installs this placeholder during a swap.
+        // Other platforms may not have a Minecraft packet encoder in this pipeline.
+        return pipeline.get("outbound_config") != null;
     }
 
     public void tick() {
@@ -305,7 +295,7 @@ public class JoinGate extends StoredObject {
             return;
         }
 
-        this.flushClientboundQueue();
+        this.flushClientboundQueue(false);
         this.flushServerboundQueue();
     }
 
@@ -319,7 +309,8 @@ public class JoinGate extends StoredObject {
         if (!this.atLeastJoinPhase(JoinPhase.LOGIN_SENT) && DROP_CLIENTBOUND_BEFORE_LOGIN.contains(packet)) {
             return true;
         }
-        if (this.atLeastJoinPhase(JoinPhase.LOGIN_SENT)
+        if (this.javaConfigurationAcked
+                && this.atLeastJoinPhase(JoinPhase.LOGIN_SENT)
                 && REQUIRE_JAVA_PLAY_ENCODER.contains(packet)
                 && !this.javaPlayEncoderReady) {
             this.ensureJavaPlayEncoderWatcher();
@@ -449,7 +440,7 @@ public class JoinGate extends StoredObject {
         }
     }
 
-    private void flushClientboundQueue() {
+    private void flushClientboundQueue(final boolean onlyChunkStreaming) {
         if (this.clientboundQueue.isEmpty()) {
             return;
         }
@@ -457,6 +448,10 @@ public class JoinGate extends StoredObject {
         final Iterator<ClientboundEntry> iterator = this.clientboundQueue.iterator();
         while (iterator.hasNext()) {
             final ClientboundEntry queuedPacket = iterator.next();
+            if (onlyChunkStreaming && (!REQUIRE_JAVA_PLAY_ENCODER.contains(queuedPacket.packet())
+                    || !PASS_CLIENTBOUND_BEFORE_OPEN.contains(queuedPacket.packet()))) {
+                continue;
+            }
             iterator.remove();
             try {
                 final PacketWrapper wrapper = PacketWrapper.create(queuedPacket.packet(), queuedPacket.payload().duplicate(), this.user());
