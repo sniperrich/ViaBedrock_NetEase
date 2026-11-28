@@ -306,6 +306,12 @@ public class ChunkTracker extends StoredObject {
     }
 
     public void sendCurrentCacheSettingsToJava() {
+        final JoinGate joinGate = this.joinGate();
+        if (joinGate != null && !joinGate.atLeastJoinPhase(JoinGate.JoinPhase.LOGIN_SENT)) {
+            // Java 客户端在 Login 之前还没有 ClientLevel；
+            // 此时发 SET_CHUNK_CACHE_* 会让 handleSetChunkCacheRadius 空指针断线。
+            return;
+        }
         final PacketWrapper setChunkCacheCenter = PacketWrapper.create(ClientboundPackets26_1.SET_CHUNK_CACHE_CENTER, this.user());
         setChunkCacheCenter.write(Types.VAR_INT, this.centerX); // 区块 x
         setChunkCacheCenter.write(Types.VAR_INT, this.centerZ); // 区块 z

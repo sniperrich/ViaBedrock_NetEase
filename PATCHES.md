@@ -9,6 +9,13 @@ Protocol truth: `decompiled/nukkit-mot` encode/decode, then `decompiled/nukkitma
 - **Refs:** `JoinGate.interceptClientbound`, `JoinGate.pollJavaPlayEncoder`, `JoinGate.isJavaOutboundProtocolChanging`, `JoinGate.sendReadyPlayerChunk`.
 - **Risk:** Chunk streaming starts a few ticks later on normal joins. If another platform has no `outbound_config` handler the gate opens immediately, which matches vanilla behaviour.
 
+## 2026-11-28 — Keep chunk cache center/radius behind the Java login
+
+- **Goal:** `NETWORK_CHUNK_PUBLISHER_UPDATE` / `CHUNK_RADIUS_UPDATED` were translated before the Java `LOGIN` was sent. `ClientboundSetChunkCacheRadiusPacket` then reached `ClientPacketListener.handleSetChunkCacheRadius` with `level == null`, throwing `NullPointerException` and disconnecting with the generic "network protocol error".
+- **Change:** `PASS_CLIENTBOUND_BEFORE_LOGIN` no longer lets `SET_CHUNK_CACHE_CENTER` / `SET_CHUNK_CACHE_RADIUS` through, and `ChunkTracker.sendCurrentCacheSettingsToJava()` is a no-op until `JoinGate` reaches `LOGIN_SENT`. Post-login sends still happen before the first chunk, so the cache window stays correct.
+- **Refs:** `JoinGate.PASS_CLIENTBOUND_BEFORE_LOGIN`, `ChunkTracker.sendCurrentCacheSettingsToJava`, `ChunkTracker.resetJavaChunkLoading`.
+- **Risk:** If a server only announces its cache radius before login, the values are re-sent by `sendReadyPlayerChunk()`; the packet handlers update `ChunkTracker` state before the packet is queued, so no data is lost.
+
 ## 2026-11-28 — Server resource packs are reported as already installed
 
 - **Goal:** NetEase servers announce large resource packs whose CDN or in-protocol download often fails, and the converted Java pack can also fail to download/load, leaving the client stuck or kicked before it can join.

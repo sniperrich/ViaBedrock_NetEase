@@ -50,9 +50,7 @@ public class JoinGate extends StoredObject {
     private static final EnumSet<ClientboundPackets26_1> PASS_CLIENTBOUND_BEFORE_LOGIN = EnumSet.of(
             ClientboundPackets26_1.LOGIN,
             ClientboundPackets26_1.DISCONNECT,
-            ClientboundPackets26_1.START_CONFIGURATION,
-            ClientboundPackets26_1.SET_CHUNK_CACHE_CENTER,
-            ClientboundPackets26_1.SET_CHUNK_CACHE_RADIUS
+            ClientboundPackets26_1.START_CONFIGURATION
     );
     private static final EnumSet<ClientboundPackets26_1> DROP_CLIENTBOUND_BEFORE_LOGIN = EnumSet.of(
             ClientboundPackets26_1.BLOCK_CHANGED_ACK,

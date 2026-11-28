@@ -13,9 +13,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class JoinGateChunkCachePassTest {
 
     @Test
-    void cacheCenterAndRadiusPassBeforeJavaLogin() {
-        assertTrue(JoinGate.passesClientboundBeforeLogin(ClientboundPackets26_1.SET_CHUNK_CACHE_CENTER));
-        assertTrue(JoinGate.passesClientboundBeforeLogin(ClientboundPackets26_1.SET_CHUNK_CACHE_RADIUS));
+    void cacheCenterAndRadiusWaitForJavaLogin() {
+        // ClientLevel does not exist before Login; forwarding these early makes
+        // ClientPacketListener.handleSetChunkCacheRadius throw a NullPointerException.
+        assertFalse(JoinGate.passesClientboundBeforeLogin(ClientboundPackets26_1.SET_CHUNK_CACHE_CENTER));
+        assertFalse(JoinGate.passesClientboundBeforeLogin(ClientboundPackets26_1.SET_CHUNK_CACHE_RADIUS));
         assertFalse(JoinGate.dropsClientboundBeforeLogin(ClientboundPackets26_1.SET_CHUNK_CACHE_CENTER));
         assertFalse(JoinGate.dropsClientboundBeforeLogin(ClientboundPackets26_1.SET_CHUNK_CACHE_RADIUS));
     }
