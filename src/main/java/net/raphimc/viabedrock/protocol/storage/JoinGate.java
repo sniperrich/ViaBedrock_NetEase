@@ -124,7 +124,6 @@ public class JoinGate extends StoredObject {
     private long javaLoginSentNanos;
     private boolean javaPlayEncoderReady;
     private boolean javaPlayEncoderWatcherScheduled;
-    private boolean deferredPlayerChunkSend;
 
     public JoinGate(final UserConnection user) {
         super(user);
@@ -199,28 +198,20 @@ public class JoinGate extends StoredObject {
     }
 
     public boolean trySendJavaLogin() {
-        if (!this.javaConfigurationAcked || !this.playerChunkReady || !this.markJavaLoginSent()) {
+        if (!this.javaConfigurationAcked || !this.playerChunkReady || this.atLeastJoinPhase(JoinPhase.LOGIN_SENT)) {
+            return false;
+        }
+        if (!this.javaPlayEncoderReady) {
+            this.ensureJavaPlayEncoderWatcher();
             return false;
         }
 
+        this.markJavaLoginSent();
         JoinPackets.sendJavaLoginAndInitialPackets(this.user());
         return true;
     }
 
     public void sendReadyPlayerChunk() {
-        if (!this.atLeastJoinPhase(JoinPhase.LOGIN_SENT) || !this.playerChunkReady || this.atLeastJoinPhase(JoinPhase.PLAYER_CHUNK_SENT)) {
-            return;
-        }
-        if (!this.javaPlayEncoderReady) {
-            this.deferredPlayerChunkSend = true;
-            this.ensureJavaPlayEncoderWatcher();
-            return;
-        }
-        this.deferredPlayerChunkSend = false;
-        this.sendReadyPlayerChunkNow();
-    }
-
-    private void sendReadyPlayerChunkNow() {
         if (!this.atLeastJoinPhase(JoinPhase.LOGIN_SENT) || !this.playerChunkReady || this.atLeastJoinPhase(JoinPhase.PLAYER_CHUNK_SENT)) {
             return;
         }
@@ -265,11 +256,10 @@ public class JoinGate extends StoredObject {
             if (!isJavaOutboundProtocolChanging(channel.pipeline())) {
                 this.javaPlayEncoderReady = true;
                 this.javaPlayEncoderWatcherScheduled = false;
-                // Terrain first: the fresh spawn column/cache/chunk must not be
-                // followed by stale PLAYER_POSITION or cache packets still queued.
-                if (this.deferredPlayerChunkSend) {
-                    this.deferredPlayerChunkSend = false;
-                    this.sendReadyPlayerChunkNow();
+                // Both Finish Configuration and the first decoded player column
+                // can arrive first. Resume the same login path in either case.
+                if (this.trySendJavaLogin()) {
+                    this.sendReadyPlayerChunk();
                 }
                 this.flushPreOpenQueue();
                 return;
@@ -394,14 +384,9 @@ public class JoinGate extends StoredObject {
         return this.isJoinPhase(JoinPhase.OPEN);
     }
 
-    private boolean markJavaLoginSent() {
-        if (this.atLeastJoinPhase(JoinPhase.LOGIN_SENT)) {
-            return false;
-        }
-
+    private void markJavaLoginSent() {
         this.joinPhase = JoinPhase.LOGIN_SENT;
         this.javaLoginSentNanos = System.nanoTime();
-        return true;
     }
 
     private boolean markPlayerChunkSent() {

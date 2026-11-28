@@ -930,15 +930,6 @@ public class ChunkTracker extends StoredObject {
                     this.sendCurrentCacheSettingsToJava();
                 }
             }
-            if (playerChunk && !this.levelChunksLoadStartSent
-                    && !this.suppressJavaRuntimePacketBeforeLogin(ClientboundPackets26_1.GAME_EVENT)) {
-                this.levelChunksLoadStartSent = true;
-                if (ViaBedrock.getPlatform() != null) {
-                    ViaBedrock.getPlatform().getLogger().log(Level.INFO,
-                            "[ChunkTracker] sending LEVEL_CHUNKS_LOAD_START for spawn chunk (" + remappedChunk.getX() + ", " + remappedChunk.getZ() + ")");
-                }
-                PacketFactory.sendJavaGameEvent(this.user(), GameEventType.LEVEL_CHUNKS_LOAD_START, 0F);
-            }
         }
         if (this.suppressJavaRuntimePacketBeforeLogin(ClientboundPackets26_1.LEVEL_CHUNK_WITH_LIGHT)) {
             this.dirtyChunks.add(ChunkPosition.chunkKey(remappedChunk.getX(), remappedChunk.getZ()));
@@ -968,12 +959,19 @@ public class ChunkTracker extends StoredObject {
         final long chunkKey = ChunkPosition.chunkKey(remappedChunk.getX(), remappedChunk.getZ());
         this.javaSentChunks.add(chunkKey);
         this.progressiveChunkResends.onSnapshotSent(chunkKey);
-        this.markPlayerChunkSentForJoinGate(playerChunk);
         this.sendChunkBatchFinished(1);
-        if (playerChunk && ViaBedrock.getPlatform() != null) {
-            ViaBedrock.getPlatform().getLogger().log(Level.INFO,
-                    "[ChunkTracker] sent spawn chunk (" + remappedChunk.getX() + ", " + remappedChunk.getZ() + ") + CHUNK_BATCH_FINISHED");
+        if (playerChunk && !this.levelChunksLoadStartSent) {
+            // Let the client install the initial column before starting its
+            // terrain-ready check. The login path also waits for the Play encoder.
+            PacketFactory.sendJavaGameEvent(this.user(), GameEventType.LEVEL_CHUNKS_LOAD_START, 0F);
+            this.levelChunksLoadStartSent = true;
+            if (ViaBedrock.getPlatform() != null) {
+                ViaBedrock.getPlatform().getLogger().log(Level.INFO,
+                        "[ChunkTracker] sent spawn chunk (" + remappedChunk.getX() + ", " + remappedChunk.getZ()
+                                + "), CHUNK_BATCH_FINISHED and LEVEL_CHUNKS_LOAD_START");
+            }
         }
+        this.markPlayerChunkSentForJoinGate(playerChunk);
     }
 
     private void sendChunkBatchStart(final boolean playerChunk, final int chunkX, final int chunkZ) {

@@ -56,6 +56,18 @@ class JoinGateChunkOrderTest {
     }
 
     @Test
+    void finishConfigurationAndSpawnColumnMustBothWaitForThePlayEncoder() {
+        this.channel.pipeline().addLast("outbound_config", new ChannelOutboundHandlerAdapter());
+        this.gate.onJavaConfigurationAck();
+        assertFalse(this.gate.trySendJavaLogin());
+
+        this.gate.onPlayerChunkReady(0, -1);
+        assertFalse(this.gate.trySendJavaLogin());
+        this.channel.runPendingTasks();
+        assertFalse(this.gate.atLeastJoinPhase(JoinGate.JoinPhase.LOGIN_SENT));
+    }
+
+    @Test
     void unloadingBeforeLoginRemainsSuppressed() throws Exception {
         assertTrue(this.gate.interceptClientbound(ClientboundPackets26_1.FORGET_LEVEL_CHUNK, this.unloadPacket(-6, 14)));
         assertTrue(this.gate.interceptClientbound(ClientboundPackets26_1.LEVEL_CHUNK_WITH_LIGHT, this.packet(ClientboundPackets26_1.LEVEL_CHUNK_WITH_LIGHT)));
