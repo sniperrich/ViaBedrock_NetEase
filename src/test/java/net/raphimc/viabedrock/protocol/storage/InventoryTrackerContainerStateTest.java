@@ -262,6 +262,28 @@ class InventoryTrackerContainerStateTest {
         assertFalse(this.tracker.isSuppressingNextBedrockPlayerInventoryOpen());
     }
 
+    @Test
+    void transientCloseUsesServerOpenedPlayerInventoryContainerId() {
+        this.tracker.acknowledgeBedrockInventoryOpen((byte) 0, new com.viaversion.viaversion.api.minecraft.BlockPosition(1, 64, 1));
+        this.tracker.closeTransientBedrockPlayerInventory();
+
+        assertEquals(List.of(new BedrockClose((byte) 0, ContainerType.NONE)), this.packets.bedrockCloses);
+        assertFalse(this.tracker.isBedrockPlayerInventoryOpen());
+        assertFalse(this.tracker.isSuppressingNextBedrockPlayerInventoryOpen());
+    }
+
+    @Test
+    void pendingPlayerInventoryOpenRequestSuppressesLateServerOpen() {
+        this.tracker.markBedrockPlayerInventoryOpenRequested();
+        assertTrue(this.tracker.consumePendingBedrockPlayerInventoryOpenRequest());
+        assertFalse(this.tracker.consumePendingBedrockPlayerInventoryOpenRequest());
+        assertTrue(this.tracker.isSuppressingNextBedrockPlayerInventoryOpen());
+
+        this.tracker.acknowledgeBedrockInventoryOpen((byte) 0, new com.viaversion.viaversion.api.minecraft.BlockPosition(1, 64, 1));
+        assertFalse(this.tracker.isBedrockPlayerInventoryOpen());
+        assertFalse(this.tracker.isSuppressingNextBedrockPlayerInventoryOpen());
+    }
+
     private void openContainer() {
         this.tracker.setCurrentContainer(this.container);
         assertEquals(OPEN, this.tracker.getContainerState());

@@ -105,6 +105,7 @@ public class InventoryTracker extends StoredObject {
     private IntObjectPair<Form> currentForm = null;
     private byte bedrockInventoryContainerId = (byte) ContainerID.CONTAINER_ID_NONE.getValue();
     private boolean bedrockPlayerInventoryOpen;
+    private boolean bedrockPlayerInventoryOpenRequested;
     /**
      * Java 的 Q / F 从不打开 GUI。Interact.OpenInventory 仍会设置 MOT
      * {@code inventoryOpen}。必须忽略匹配的 CONTAINER_OPEN type=-1，
@@ -453,6 +454,7 @@ public class InventoryTracker extends StoredObject {
     }
 
     public void acknowledgeBedrockInventoryOpen(final byte containerId, final BlockPosition position) {
+        this.bedrockPlayerInventoryOpenRequested = false;
         if (this.suppressNextBedrockPlayerInventoryOpen) {
             this.suppressNextBedrockPlayerInventoryOpen = false;
             this.bedrockPlayerInventoryOpen = false;
@@ -465,6 +467,21 @@ public class InventoryTracker extends StoredObject {
         this.inventoryContainer.rememberBedrockOpen(containerId, position);
     }
 
+    public void markBedrockPlayerInventoryOpenRequested() {
+        if (!this.bedrockPlayerInventoryOpen) {
+            this.bedrockPlayerInventoryOpenRequested = true;
+        }
+    }
+
+    public boolean consumePendingBedrockPlayerInventoryOpenRequest() {
+        if (!this.bedrockPlayerInventoryOpenRequested) {
+            return false;
+        }
+        this.bedrockPlayerInventoryOpenRequested = false;
+        this.suppressNextBedrockPlayerInventoryOpen = true;
+        return true;
+    }
+
     /**
      * 在仅有 Java 侧的热键栏丢弃/交换之后关闭 MOT 玩家物品栏。MOT 的
      * {@code inventoryOpen} 会阻断近战以及后续的 {@code addWindow}。
@@ -475,10 +492,13 @@ public class InventoryTracker extends StoredObject {
         if (this.currentContainer != null || this.pendingCloseContainer != null) {
             return;
         }
+        final byte closeId = this.bedrockPlayerInventoryOpen
+                ? this.bedrockInventoryContainerId
+                : (byte) ContainerID.CONTAINER_ID_NONE.getValue();
         if (!this.bedrockPlayerInventoryOpen) {
             this.suppressNextBedrockPlayerInventoryOpen = true;
         }
-        this.closePacketSink.sendBedrockClose(this.user(), (byte) -1, ContainerType.NONE);
+        this.closePacketSink.sendBedrockClose(this.user(), closeId, ContainerType.NONE);
         this.clearBedrockPlayerInventoryOpen();
     }
 
@@ -496,6 +516,7 @@ public class InventoryTracker extends StoredObject {
 
     public void clearBedrockPlayerInventoryOpen() {
         this.bedrockPlayerInventoryOpen = false;
+        this.bedrockPlayerInventoryOpenRequested = false;
         this.bedrockInventoryContainerId = (byte) ContainerID.CONTAINER_ID_NONE.getValue();
         this.inventoryContainer.clearBedrockOpen();
     }

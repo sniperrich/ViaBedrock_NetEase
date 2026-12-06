@@ -18,8 +18,10 @@
 package net.raphimc.viabedrock.netty;
 
 import io.netty.buffer.ByteBuf;
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.ByteToMessageCodec;
+import io.netty.util.AttributeKey;
 import net.raphimc.viabedrock.ViaBedrock;
 import net.raphimc.viabedrock.api.io.compression.CompressionAlgorithm;
 import net.raphimc.viabedrock.api.io.compression.NoopCompression;
@@ -32,6 +34,8 @@ import java.util.logging.Level;
 
 public class CompressionCodec extends ByteToMessageCodec<ByteBuf> {
 
+    private static final AttributeKey<Object> CURRENT_BATCH = AttributeKey.valueOf("viabedrock:current_batch");
+
     private final CompressionAlgorithm preferredCompressionAlgorithm;
     private final int threshold;
     private ZLibCompression zLibCompression;
@@ -40,6 +44,21 @@ public class CompressionCodec extends ByteToMessageCodec<ByteBuf> {
     public CompressionCodec(final PacketCompressionAlgorithm preferredCompressionAlgorithm, final int threshold) {
         this.preferredCompressionAlgorithm = this.getCompressionAlgorithm(preferredCompressionAlgorithm);
         this.threshold = threshold;
+    }
+
+    public static Object currentBatch(final Channel channel) {
+        return channel != null && channel.hasAttr(CURRENT_BATCH) ? channel.attr(CURRENT_BATCH).get() : null;
+    }
+
+    @Override
+    public void channelRead(final ChannelHandlerContext ctx, final Object message) throws Exception {
+        final var batch = ctx.channel().attr(CURRENT_BATCH);
+        final Object previous = batch.getAndSet(new Object());
+        try {
+            super.channelRead(ctx, message);
+        } finally {
+            batch.set(previous);
+        }
     }
 
     @Override

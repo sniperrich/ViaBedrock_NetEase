@@ -42,6 +42,7 @@ import net.raphimc.viabedrock.api.model.entity.PlayerEntity;
 import net.raphimc.viabedrock.api.resourcepack.definition.EntityDefinitions;
 import net.raphimc.viabedrock.api.util.MathUtil;
 import net.raphimc.viabedrock.experimental.ExperimentalFeatures;
+import net.raphimc.viabedrock.netty.CompressionCodec;
 import net.raphimc.viabedrock.experimental.storage.RidingTracker;
 import net.raphimc.viabedrock.api.util.PacketFactory;
 import net.raphimc.viabedrock.api.util.RegistryUtil;
@@ -405,12 +406,15 @@ public class EntityPackets {
 
             final long entityRuntimeId = wrapper.read(BedrockTypes.UNSIGNED_VAR_LONG); // 实体运行时 ID
             final Position3f motion = wrapper.read(BedrockTypes.POSITION_3F); // 运动向量
-            wrapper.read(BedrockTypes.UNSIGNED_VAR_LONG); // 刻
+            final long tick = wrapper.read(BedrockTypes.UNSIGNED_VAR_LONG); // 刻
 
             final Entity entity = entityTracker.getEntityByRid(entityRuntimeId);
             if (entity == null) {
                 wrapper.cancel();
                 return;
+            }
+            if (entity instanceof ClientPlayerEntity clientPlayer) {
+                clientPlayer.recordServerMotion(CompressionCodec.currentBatch(wrapper.user().getChannel()), tick, motion);
             }
 
             wrapper.write(Types.VAR_INT, entity.javaId()); // 实体 ID

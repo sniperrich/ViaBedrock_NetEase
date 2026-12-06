@@ -156,6 +156,10 @@ public class PacketFactory {
     }
 
     public static void sendBedrockOpenInventory(final UserConnection user) {
+        final InventoryTracker inventoryTracker = user.get(InventoryTracker.class);
+        if (inventoryTracker != null) {
+            inventoryTracker.markBedrockPlayerInventoryOpenRequested();
+        }
         final PacketWrapper interact = PacketWrapper.create(ServerboundBedrockPackets.INTERACT, user);
         interact.write(Types.UNSIGNED_BYTE, (short) InteractPacket_Action.OpenInventory.getValue()); // 动作
         interact.write(BedrockTypes.UNSIGNED_VAR_LONG, user.get(EntityTracker.class).getClientPlayer().runtimeId()); // 目标实体运行时 ID

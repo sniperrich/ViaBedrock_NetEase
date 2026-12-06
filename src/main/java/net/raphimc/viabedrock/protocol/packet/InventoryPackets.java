@@ -126,11 +126,14 @@ public class InventoryPackets {
             int javaMenuId = BedrockProtocol.MAPPINGS.getBedrockToJavaContainers().getOrDefault(type, -1);
             switch (type) {
                 case INVENTORY -> {
-                    // Java 已经拥有玩家物品栏窗口。Nukkit 在 Interact.OpenInventory 之后仍会发送 CONTAINER_OPEN
-                    // type=-1，以便 SAI 传输被接受，但把它当成真实界面会占用
-                    // currentContainer，之后打开箱子/工作台就会被拒绝为
-                    // "另一个容器已打开"。只记录这个基岩确认即可。
+                    // Java 已经拥有玩家物品栏窗口。Nukkit/Geyser 在 Interact.OpenInventory 之后会发送 CONTAINER_OPEN
+                    // type=-1，只记录这个基岩确认即可。若它对应一次已提前关闭的瞬态打开，则立即用服务端下发的
+                    // 实际 containerId 回发关闭包，避免 Geyser 将玩家背包一直保持打开而阻断后续箱子。
+                    final boolean wasSuppressed = inventoryTracker.isSuppressingNextBedrockPlayerInventoryOpen();
                     inventoryTracker.acknowledgeBedrockInventoryOpen(containerId, position);
+                    if (wasSuppressed && containerId != (byte) ContainerID.CONTAINER_ID_NONE.getValue()) {
+                        PacketFactory.sendBedrockContainerClose(wrapper.user(), containerId, ContainerType.NONE);
+                    }
                     wrapper.cancel();
                     return;
                 }
@@ -705,7 +708,15 @@ public class InventoryPackets {
                         wrapper.cancel();
                         return;
                     }
-                    wrapper.set(Types.BYTE, 0, (byte) -1);
+                    final Byte closeId = resolvePlayerInventoryCloseId(
+                            inventoryTracker.isBedrockPlayerInventoryOpen(),
+                            inventoryTracker.bedrockInventoryContainerId());
+                    if (closeId == null) {
+                        inventoryTracker.consumePendingBedrockPlayerInventoryOpenRequest();
+                        wrapper.cancel();
+                        return;
+                    }
+                    wrapper.set(Types.BYTE, 0, closeId);
                     inventoryTracker.clearBedrockPlayerInventoryOpen();
                     return;
                 }
@@ -1016,6 +1027,11 @@ public class InventoryPackets {
             return Math.max(0, number.intValue());
         }
         return 0;
+    }
+
+    static Byte resolvePlayerInventoryCloseId(final boolean bedrockPlayerInventoryOpen,
+                                              final byte bedrockInventoryContainerId) {
+        return bedrockPlayerInventoryOpen ? bedrockInventoryContainerId : null;
     }
 
     static boolean shouldBlockNetEaseHotbarChange(final boolean emulateNetEaseClient,

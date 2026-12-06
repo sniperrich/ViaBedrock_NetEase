@@ -59,6 +59,7 @@ import net.raphimc.viabedrock.protocol.data.enums.bedrock.generated.*;
 import net.raphimc.viabedrock.protocol.data.enums.java.*;
 import net.raphimc.viabedrock.protocol.data.enums.java.generated.*;
 import net.raphimc.viabedrock.protocol.model.BedrockItem;
+import net.raphimc.viabedrock.protocol.model.EntityEffect;
 import net.raphimc.viabedrock.protocol.model.Position2f;
 import net.raphimc.viabedrock.protocol.model.Position3f;
 import net.raphimc.viabedrock.protocol.rewriter.BlockStateRewriter;
@@ -921,38 +922,68 @@ public class ClientPlayerPackets {
 
             applyJavaPoseTransitions(wrapper.user(), clientPlayer);
 
-            final Position3f positionDelta = clientPlayer.position().subtract(prevPosition);
+            final ClientPlayerEntity.AuthInputMovement acknowledgedTeleport = clientPlayer.takeAcknowledgedTeleport();
+            final boolean splitTeleportAck = acknowledgedTeleport != null
+                    && !clientPlayer.position().equals(acknowledgedTeleport.position());
+
+            // 当前 AuthInput 的所有字段已构建完成，且已越过未出生/死亡的取消分支。
+            // 若需要拆分为“精确传送确认刻 + 正常移动刻”，先刷新 tick-end 边界 ACK，
+            // 保证线上顺序始终为 ACK → PAI(HandledTeleport at P0) → PAI(P1)。
+            final PacketSyncStorage packetSyncStorage = wrapper.user().get(PacketSyncStorage.class);
+            packetSyncStorage.recordJavaClientTickEndFrame();
+            final List<PacketSyncStorage.NetworkStackLatencyResponse> clientTickEndBoundaries =
+                    packetSyncStorage.consumeClientTickEndBoundaryResponses();
+            for (PacketSyncStorage.NetworkStackLatencyResponse response : clientTickEndBoundaries) {
+                final PacketWrapper latency = PacketWrapper.create(
+                        ServerboundBedrockPackets.NETWORK_STACK_LATENCY, wrapper.user());
+                MultiStatePackets.writeNetworkStackLatencyResponse(latency, response);
+                latency.sendToServer(BedrockProtocol.class);
+            }
+
+            Position3f effectivePrevPosition = prevPosition;
+            boolean effectivePrevOnGround = prevOnGround;
+            if (splitTeleportAck) {
+                // 参考 Boar TeleportHandler#processTeleport：带 HandledTeleport 的刻必须处于精确传送目标坐标，
+                // 且速度为配对的 SetEntityMotion（无配对时清零），跳过常规 travel；随后再发本次 Java 移动刻。
+                final Position3f teleportVelocity = acknowledgedTeleport.velocity() != null
+                        ? acknowledgedTeleport.velocity() : Position3f.ZERO;
+                sendTeleportAckAuthInput(wrapper.user(), clientPlayer, acknowledgedTeleport.position(),
+                        teleportVelocity, acknowledgedTeleport.onGround());
+                clientPlayer.advanceAgeForTeleportAck();
+                clientPlayer.authInputData().remove(PlayerAuthInputPacket_InputData.HandledTeleport);
+                effectivePrevPosition = acknowledgedTeleport.position();
+                effectivePrevOnGround = acknowledgedTeleport.onGround();
+            }
+
+            final Position3f positionDelta = clientPlayer.position().subtract(effectivePrevPosition);
             final Position3f velocity;
-            if (noAi) {
-                velocity = Position3f.ZERO;
-            } else if (!clientPlayer.isInitiallySpawned() || clientPlayer.dimensionChangeInfo() != null || clientPlayer.abilities().getBooleanValue(AbilitiesIndex.Flying)) {
-                velocity = positionDelta;
+            if (acknowledgedTeleport != null && !splitTeleportAck) {
+                velocity = acknowledgedTeleport.velocity() != null ? acknowledgedTeleport.velocity() : Position3f.ZERO;
             } else {
-                float dx = positionDelta.x() * 0.98F;
-                float dy = positionDelta.y();
-                float dz = positionDelta.z() * 0.98F;
-                final float friction = clientPlayer.isOnGround() ? ProtocolConstants.BLOCK_FRICTION : 1F;
-                dx *= friction;
-                dz *= friction;
-
-                if (clientPlayer.effects().containsKey("minecraft:levitation")) {
-                    dy += (0.05F * (clientPlayer.effects().get("minecraft:levitation").amplifier() + 1)) * 0.2F;
-                } else {
-                    dy -= neteaseAuthInputGravity(wrapper.user());
-                }
-                // 缓慢下落不会改变静止站立时的速度
-
-                velocity = new Position3f(dx * 0.91F, dy * 0.98F, dz * 0.91F);
+                final EntityEffect levitation = clientPlayer.effects().get("minecraft:levitation");
+                final boolean slowFalling = clientPlayer.effects().containsKey("minecraft:slow_falling");
+                velocity = authInputVelocity(
+                        positionDelta,
+                        noAi,
+                        !clientPlayer.isInitiallySpawned() || clientPlayer.dimensionChangeInfo() != null,
+                        clientPlayer.abilities().getBooleanValue(AbilitiesIndex.Flying),
+                        effectivePrevOnGround,
+                        levitation != null ? levitation.amplifier() : null,
+                        slowFalling,
+                        neteaseAuthInputGravity(wrapper.user())
+                );
             }
 
             if (clientPlayer.isMovementInputLocked()) {
                 removeImmobileMovementInput(clientPlayer.authInputData());
             }
-            final PlayerAuthInputContext authInputContext = new PlayerAuthInputContext(clientPlayer.position(), velocity);
+            final Position3f authInputPos = (acknowledgedTeleport != null && !splitTeleportAck)
+                    ? acknowledgedTeleport.position() : clientPlayer.position();
+            final PlayerAuthInputContext authInputContext = new PlayerAuthInputContext(authInputPos, velocity);
             ExperimentalFeatures.dispatchPlayerAuthInput(wrapper.user(), clientPlayer, authInputContext);
             if (immobile) {
                 removeImmobileMovementInput(clientPlayer.authInputData());
-                authInputContext.setPosition(clientPlayer.position());
+                authInputContext.setPosition(authInputPos);
             }
 
             // MOT 的 EnumMap 先迭代 START 再迭代 ABORT。在生成位掩码之前先合并，
@@ -1080,21 +1111,6 @@ public class ClientPlayerPackets {
                 wrapper.write(Types.BOOLEAN, false); // 位置增量待同步
                 wrapper.write(Types.BOOLEAN, clientPlayer.isOnGround()); // 着地
                 wrapper.write(Types.BYTE, (byte) 0); // 重置位置
-            }
-
-            // 当前 AuthInput 的所有字段已构建完成，且已越过未出生/死亡的取消分支。
-            // 在这里立即推进 tick-end 序号并释放就绪 ACK，不等待额外 movement 或其他包。
-            // sendToServer 先发出 ACK，随后当前 wrapper 正常发出 PAI；线上顺序为 ACK → PAI。
-            // 同一边界只消费一次，多个就绪 ACK 按入队顺序共同定位紧随其后的这一份 AuthInput。
-            final PacketSyncStorage packetSyncStorage = wrapper.user().get(PacketSyncStorage.class);
-            packetSyncStorage.recordJavaClientTickEndFrame();
-            final List<PacketSyncStorage.NetworkStackLatencyResponse> clientTickEndBoundaries =
-                    packetSyncStorage.consumeClientTickEndBoundaryResponses();
-            for (PacketSyncStorage.NetworkStackLatencyResponse response : clientTickEndBoundaries) {
-                final PacketWrapper latency = PacketWrapper.create(
-                        ServerboundBedrockPackets.NETWORK_STACK_LATENCY, wrapper.user());
-                MultiStatePackets.writeNetworkStackLatencyResponse(latency, response);
-                latency.sendToServer(BedrockProtocol.class);
             }
 
             clientPlayer.authInputData().clear();
@@ -1240,6 +1256,114 @@ public class ClientPlayerPackets {
         // MOT 把 SET_LEVEL_GRAVITY 写成带符号的加速度（进入时重置为 -0.08）。
         // PLAYER_AUTH_INPUT 已经减去了一个正的重力常量，因此取绝对值。
         return Math.abs(gravity);
+    }
+
+    /**
+     * 参考 Boar {@code GroundAndAirPredictionEngine#finalizeMovement}：
+     * <ul>
+     *   <li>水平阻尼为 {@code prevSlipperiness * 0.91F}（无额外的 0.98 系数），且摩擦系数取本刻开始前的 {@code prevOnGround}</li>
+     *   <li>垂直方向先施加重力或漂浮增量 {@code (0.05*(amp+1) - dy) * 0.2}，再乘 {@code 0.98F}</li>
+     *   <li>飞行状态按基岩/Java 飞行阻尼 {@code (0.91, 0.6, 0.91)} 衰减</li>
+     * </ul>
+     */
+    static Position3f authInputVelocity(final Position3f positionDelta,
+                                        final boolean noAi,
+                                        final boolean bypassPhysics,
+                                        final boolean flying,
+                                        final boolean prevOnGround,
+                                        final Integer levitationAmplifier,
+                                        final boolean slowFalling,
+                                        final float gravity) {
+        if (noAi) {
+            return Position3f.ZERO;
+        }
+        if (bypassPhysics) {
+            return positionDelta;
+        }
+        if (flying) {
+            return new Position3f(positionDelta.x() * 0.91F, positionDelta.y() * 0.6F, positionDelta.z() * 0.91F);
+        }
+
+        final float slipperiness = prevOnGround ? ProtocolConstants.BLOCK_FRICTION : 1F;
+        final float horizontalDrag = slipperiness * 0.91F;
+        float dy = positionDelta.y();
+        if (levitationAmplifier != null) {
+            dy += (0.05F * (levitationAmplifier + 1) - dy) * 0.2F;
+        } else {
+            final float effectiveGravity = slowFalling && dy <= 0F ? Math.min(gravity, 0.01F) : gravity;
+            dy -= effectiveGravity;
+        }
+        return new Position3f(positionDelta.x() * horizontalDrag, dy * 0.98F, positionDelta.z() * horizontalDrag);
+    }
+
+    private static void sendTeleportAckAuthInput(final UserConnection user,
+                                                 final ClientPlayerEntity clientPlayer,
+                                                 final Position3f position,
+                                                 final Position3f velocity,
+                                                 final boolean onGround) {
+        final PacketWrapper ack = PacketWrapper.create(ServerboundBedrockPackets.PLAYER_AUTH_INPUT, user);
+        final Set<PlayerAuthInputPacket_InputData> flags = EnumSet.of(
+                PlayerAuthInputPacket_InputData.BlockBreakingDelayEnabled,
+                PlayerAuthInputPacket_InputData.HandledTeleport
+        );
+        if (onGround) {
+            flags.add(PlayerAuthInputPacket_InputData.VerticalCollision);
+        }
+        final float pitch = clientPlayer.rotation().x();
+        final float yaw = MathUtil.wrapDegrees(clientPlayer.rotation().y());
+        final float headYaw = MathUtil.wrapDegrees(clientPlayer.rotation().z());
+
+        ack.write(BedrockTypes.FLOAT_LE, pitch);
+        ack.write(BedrockTypes.FLOAT_LE, yaw);
+        ack.write(BedrockTypes.POSITION_3F, position);
+        ack.write(BedrockTypes.POSITION_2F, new Position2f(0F, 0F));
+        ack.write(BedrockTypes.FLOAT_LE, headYaw);
+        if (PlayerAuthInputLayout.usesInputDataList()) {
+            if (PlayerAuthInputLayout.usesOptionalSectionOuterBool()) {
+                ack.write(Types.BOOLEAN, true);
+            }
+            ack.write(BedrockTypes.UNSIGNED_VAR_INT, flags.size());
+            for (PlayerAuthInputPacket_InputData inputData : flags) {
+                ack.write(BedrockTypes.VAR_INT, inputData.getValue());
+            }
+        } else {
+            ack.write(BedrockTypes.UNSIGNED_VAR_BIG_INTEGER, PlayerAuthInputLayout.encodeBitmask(flags));
+        }
+        ack.write(BedrockTypes.UNSIGNED_VAR_INT, InputMode.Mouse.getValue());
+        ack.write(BedrockTypes.UNSIGNED_VAR_INT, ClientPlayMode.Screen.getValue());
+        if (PlayerAuthInputLayout.usesInputDataList()) {
+            ack.write(BedrockTypes.VAR_INT, NewInteractionModel.Crosshair.getValue());
+        } else {
+            ack.write(BedrockTypes.UNSIGNED_VAR_INT, NewInteractionModel.Crosshair.getValue());
+        }
+        ack.write(BedrockTypes.FLOAT_LE, pitch);
+        ack.write(BedrockTypes.FLOAT_LE, yaw);
+        ack.write(BedrockTypes.UNSIGNED_VAR_LONG, (long) clientPlayer.age());
+        ack.write(BedrockTypes.POSITION_3F, velocity);
+        if (PlayerAuthInputLayout.usesCameraDeparted()) {
+            ack.write(Types.BOOLEAN, false);
+        }
+        final boolean optionalSectionOuterBool = PlayerAuthInputLayout.usesOptionalSectionOuterBool();
+        final boolean optionalSectionFlags = PlayerAuthInputLayout.usesInputDataList();
+        for (int i = 0; i < 5; i++) {
+            if (optionalSectionOuterBool) {
+                ack.write(Types.BOOLEAN, true);
+            }
+            if (optionalSectionFlags) {
+                ack.write(Types.BOOLEAN, false);
+            }
+        }
+        ack.write(BedrockTypes.POSITION_2F, new Position2f(0F, 0F));
+        ack.write(BedrockTypes.POSITION_3F, MathUtil.calculateCameraOrientation(clientPlayer.rotation().y(), pitch));
+        ack.write(BedrockTypes.POSITION_2F, new Position2f(0F, 0F));
+        if (PlayerAuthInputLayout.usesNetEaseTail()) {
+            ack.write(Types.BOOLEAN, false);
+            ack.write(BedrockTypes.POSITION_2F, new Position2f(pitch, yaw));
+            ack.write(Types.BOOLEAN, false);
+            ack.write(Types.BOOLEAN, onGround);
+            ack.write(Types.BYTE, (byte) 0);
+        }
+        ack.sendToServer(BedrockProtocol.class);
     }
 
     static PlayerAuthInputPacket_InputData playerCommandInputData(final PlayerCommandAction action) {

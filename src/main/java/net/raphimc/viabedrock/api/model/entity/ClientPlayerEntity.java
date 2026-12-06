@@ -92,6 +92,7 @@ public class ClientPlayerEntity extends PlayerEntity {
     private int lastChunkRadiusRequestAge = -1;
 
     // 服务端权威移动
+    private final TeleportAcknowledgement teleportAcknowledgement = new TeleportAcknowledgement();
     private Position3f prevPosition;
     private boolean prevOnGround;
     private final Set<PlayerAuthInputPacket_InputData> authInputData = EnumSet.noneOf(PlayerAuthInputPacket_InputData.class);
@@ -207,6 +208,8 @@ public class ClientPlayerEntity extends PlayerEntity {
         this.pendingTeleportId = TELEPORT_ID.getAndIncrement();
         if (!fakeTeleport) {
             this.expectedServerTeleportId = this.pendingTeleportId;
+            this.teleportAcknowledgement.expect(this.pendingTeleportId, this.position, this.onGround);
+            this.authInputData.remove(PlayerAuthInputPacket_InputData.HandledTeleport);
         }
 
         if (this.prepareJavaMovementPositionCache()) {
@@ -403,11 +406,32 @@ public class ClientPlayerEntity extends PlayerEntity {
             }
         } else {
             this.serverSideTeleportConfirmed = true;
+            this.teleportAcknowledgement.confirm(teleportId);
             if (!this.initiallySpawned) {
                 ViaBedrock.getPlatform().getLogger().log(Level.WARNING, "Received teleport confirm for teleport id " + teleportId + " but player is not spawned yet");
             }
             this.authInputData.add(PlayerAuthInputPacket_InputData.HandledTeleport);
         }
+    }
+
+    public Position3f peekCorrectionMotion(final Object batch, final long tick) {
+        return this.teleportAcknowledgement.peekBatchMotion(batch, tick);
+    }
+
+    public void expectCorrectionMotion(final Object batch, final long tick) {
+        this.teleportAcknowledgement.expectCorrectionMotion(batch, tick);
+    }
+
+    public void recordServerMotion(final Object batch, final long tick, final Position3f velocity) {
+        this.teleportAcknowledgement.recordMotion(batch, tick, velocity);
+    }
+
+    public AuthInputMovement takeAcknowledgedTeleport() {
+        return this.teleportAcknowledgement.take();
+    }
+
+    public void advanceAgeForTeleportAck() {
+        this.age++;
     }
 
     public boolean hasPendingPositionSync() {
@@ -590,6 +614,8 @@ public class ClientPlayerEntity extends PlayerEntity {
         this.dimensionChangeInfo = dimensionChangeInfo;
         if (dimensionChangeInfo != null) {
             this.expectedServerTeleportId = 0;
+            this.teleportAcknowledgement.clear();
+            this.authInputData.remove(PlayerAuthInputPacket_InputData.HandledTeleport);
             this.resetJavaMovementPosition();
             this.dimensionChangeStartAge = this.age; // 看门狗超时基准
         } else {
@@ -1303,6 +1329,9 @@ public class ClientPlayerEntity extends PlayerEntity {
             // 绝不让看门狗破坏刻循环。
             ViaBedrock.getPlatform().getLogger().log(Level.WARNING, "[movement-watchdog] internal error (ignored): " + t.getMessage());
         }
+    }
+
+    public record AuthInputMovement(Position3f position, Position3f velocity, boolean onGround) {
     }
 
     public record DimensionChangeInfo(Long loadingScreenId) {

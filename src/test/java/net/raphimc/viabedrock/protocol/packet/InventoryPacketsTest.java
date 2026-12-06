@@ -11,7 +11,9 @@ package net.raphimc.viabedrock.protocol.packet;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InventoryPacketsTest {
@@ -23,6 +25,14 @@ class InventoryPacketsTest {
         assertTrue(InventoryPackets.shouldBlockNetEaseHotbarChange(true, true, true));
         assertFalse(InventoryPackets.shouldBlockNetEaseHotbarChange(true, false, false));
         assertFalse(InventoryPackets.shouldBlockNetEaseHotbarChange(false, true, true));
+    }
+
+    @Test
+    void closesBedrockPlayerInventoryWithServerAssignedContainerId() {
+        assertEquals(Byte.valueOf((byte) 0), InventoryPackets.resolvePlayerInventoryCloseId(true, (byte) 0));
+        assertEquals(Byte.valueOf((byte) -1), InventoryPackets.resolvePlayerInventoryCloseId(true, (byte) -1));
+        assertNull(InventoryPackets.resolvePlayerInventoryCloseId(false, (byte) -1));
+        assertNull(InventoryPackets.resolvePlayerInventoryCloseId(false, (byte) 0));
     }
 
 }

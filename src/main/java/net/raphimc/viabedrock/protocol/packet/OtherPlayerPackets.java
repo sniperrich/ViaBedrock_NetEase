@@ -30,6 +30,7 @@ import net.raphimc.viabedrock.ViaBedrock;
 import net.raphimc.viabedrock.api.model.entity.ClientPlayerEntity;
 import net.raphimc.viabedrock.api.model.entity.Entity;
 import net.raphimc.viabedrock.api.model.entity.PlayerEntity;
+import net.raphimc.viabedrock.netty.CompressionCodec;
 import net.raphimc.viabedrock.api.util.BitSets;
 import net.raphimc.viabedrock.api.util.MathUtil;
 import net.raphimc.viabedrock.api.util.PacketFactory;
@@ -170,7 +171,7 @@ public class OtherPlayerPackets {
                 teleportCause = wrapper.read(BedrockTypes.INT_LE); // 传送原因
                 wrapper.read(BedrockTypes.INT_LE); // 实体类型
             }
-            wrapper.read(BedrockTypes.UNSIGNED_VAR_LONG); // 刻
+            final long tick = wrapper.read(BedrockTypes.UNSIGNED_VAR_LONG); // 刻
 
             final Entity entity = entityTracker.getEntityByRid(entityRuntimeId);
             if (entity == null) {
@@ -212,11 +213,24 @@ public class OtherPlayerPackets {
                 entity.setOnGround(onGround);
                 ExperimentalFeatures.dispatchEntityMoved(wrapper.user(), entity);
                 wrapper.setPacketType(ClientboundPackets26_1.PLAYER_POSITION);
-                // The server can supply a separate SetEntityMotion for a behavior correction.
-                // Keep the applied velocity unless the move is an actual relocation.
+                // 参考 Boar TeleportUtil#apply：MovePlayer(Teleport) 在基岩端会清零速度（Actor::teleportTo），
+                // 只有同批次配对的 SetEntityMotion 才会保留/覆写为服务端速度。
+                // 若此前无条件对 Behavior 传 Relative.VELOCITY，无配对速度的回拉会让 Java 保留旧击退速度导致连环回弹。
                 final boolean behavior = mode == PlayerPositionModeComponent_PositionMode.Teleport
                         && teleportCause == MinecraftEventing_TeleportationCause.Behavior.getValue();
-                clientPlayer.writePlayerPositionPacketToClient(wrapper, behavior ? Relative.VELOCITY : Relative.NONE, isFakeJavaTeleportForMovePlayer(mode));
+                final Object currentBatch = CompressionCodec.currentBatch(wrapper.user().getChannel());
+                final boolean fakeTeleport = isFakeJavaTeleportForMovePlayer(mode);
+                final Position3f pairedVelocity = behavior
+                        ? clientPlayer.peekCorrectionMotion(currentBatch, tick)
+                        : null;
+                clientPlayer.writePlayerPositionPacketToClient(
+                        wrapper,
+                        Relative.NONE,
+                        fakeTeleport,
+                        pairedVelocity != null ? pairedVelocity : Position3f.ZERO);
+                if (behavior && !fakeTeleport) {
+                    clientPlayer.expectCorrectionMotion(currentBatch, tick);
+                }
                 return;
             }
 
