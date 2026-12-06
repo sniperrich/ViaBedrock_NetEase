@@ -293,6 +293,8 @@ public class ClientPlayerPackets {
                         final GameRulesStorage gameRulesStorage = wrapper.user().get(GameRulesStorage.class);
                         final ChunkTracker chunkTracker = wrapper.user().get(ChunkTracker.class);
                         final InventoryTracker inventoryTracker = wrapper.user().get(InventoryTracker.class);
+                        final JoinGate joinGate = wrapper.user().get(JoinGate.class);
+                        final boolean suppressJavaRespawn = joinGate != null && !joinGate.isOpen();
                         wrapper.user().get(JavaPlayerStateStorage.class).reset();
 
                         if (clientPlayer.isDead() && !gameRulesStorage.<Boolean>getGameRule("keepInventory")) {
@@ -304,29 +306,41 @@ public class ClientPlayerPackets {
                         }
                         clientPlayer.clearEffects();
 
-                        clientPlayer.setHealth(clientPlayer.attributes().get("minecraft:health").maxValue());
+                        if (clientPlayer.attributes().containsKey("minecraft:health")) {
+                            clientPlayer.setHealth(clientPlayer.attributes().get("minecraft:health").maxValue());
+                        }
                         clientPlayer.sendPlayerActionPacketToServer(PlayerActionType.Respawn, -1);
-                        wrapper.write(Types.VAR_INT, chunkTracker.getDimension().ordinal()); // 维度 ID
-                        wrapper.write(Types.STRING, chunkTracker.getDimensionKey()); // 维度名称
-                        wrapper.write(Types.LONG, 0L); // 哈希种子
-                        final SpectatorCameraTracker spectatorCamera = wrapper.user().get(SpectatorCameraTracker.class);
-                        wrapper.write(Types.BYTE, (byte) spectatorCamera.projectJavaGameMode(clientPlayer.javaGameMode()).ordinal()); // 游戏模式
-                        wrapper.write(Types.BYTE, (byte) -1); // 上一游戏模式
-                        wrapper.write(Types.BOOLEAN, false); // 是否为调试世界
-                        wrapper.write(Types.BOOLEAN, gameSession.isFlatGenerator()); // 是否为超平坦
-                        wrapper.write(Types.OPTIONAL_GLOBAL_POSITION, null); // 上次死亡位置
-                        wrapper.write(Types.VAR_INT, 0); // 传送门冷却
-                        wrapper.write(Types.VAR_INT, 64); // 海平面
-                        wrapper.write(Types.BYTE, (byte) (RespawnKeepFlag.ATTRIBUTE_MODIFIERS.getBit() | RespawnKeepFlag.ENTITY_DATA.getBit())); // 保留数据掩码
-                        PacketLeftoverLayout.discardUnreadInput(wrapper);
-                        wrapper.send(BedrockProtocol.class);
-                        clientPlayer.sendAttribute("minecraft:health"); // 确保生命值已同步
-                        wrapper.user().get(PlayerArmorHudTracker.class).forceSync();
-                        chunkTracker.resetJavaChunkLoading();
-                        clientPlayer.setDimensionChangeInfo(null);
-                        PacketFactory.sendJavaContainerSetContent(wrapper.user(), inventoryTracker.getInventoryContainer()); // Java 客户端重生时总会重置物品栏。重新发送
-                        inventoryTracker.getInventoryContainer().sendSelectedHotbarSlotToClient(); // Java 客户端重生时总会重置选中的快捷栏槽位。重新发送
-                        spectatorCamera.restorePresentationAfterClientReset();
+                        if (suppressJavaRespawn) {
+                            // NetEase servers commonly send an initial RESPAWN(ReadyToSpawn)
+                            // right after PlayStatus(PlayerSpawn) in the login burst while
+                            // JoinGate is still loading the initial world. Queueing a Java
+                            // RESPAWN here would replay it right after PLAYER_LOADED and
+                            // reopen a second LevelLoadingScreen without a new chunk load start.
+                            PacketLeftoverLayout.discardUnreadInput(wrapper);
+                            clientPlayer.setDimensionChangeInfo(null);
+                        } else {
+                            wrapper.write(Types.VAR_INT, chunkTracker.getDimension().ordinal()); // 维度 ID
+                            wrapper.write(Types.STRING, chunkTracker.getDimensionKey()); // 维度名称
+                            wrapper.write(Types.LONG, 0L); // 哈希种子
+                            final SpectatorCameraTracker spectatorCamera = wrapper.user().get(SpectatorCameraTracker.class);
+                            wrapper.write(Types.BYTE, (byte) spectatorCamera.projectJavaGameMode(clientPlayer.javaGameMode()).ordinal()); // 游戏模式
+                            wrapper.write(Types.BYTE, (byte) -1); // 上一游戏模式
+                            wrapper.write(Types.BOOLEAN, false); // 是否为调试世界
+                            wrapper.write(Types.BOOLEAN, gameSession.isFlatGenerator()); // 是否为超平坦
+                            wrapper.write(Types.OPTIONAL_GLOBAL_POSITION, null); // 上次死亡位置
+                            wrapper.write(Types.VAR_INT, 0); // 传送门冷却
+                            wrapper.write(Types.VAR_INT, 64); // 海平面
+                            wrapper.write(Types.BYTE, (byte) (RespawnKeepFlag.ATTRIBUTE_MODIFIERS.getBit() | RespawnKeepFlag.ENTITY_DATA.getBit())); // 保留数据掩码
+                            PacketLeftoverLayout.discardUnreadInput(wrapper);
+                            wrapper.send(BedrockProtocol.class);
+                            clientPlayer.sendAttribute("minecraft:health"); // 确保生命值已同步
+                            wrapper.user().get(PlayerArmorHudTracker.class).forceSync();
+                            chunkTracker.resetJavaChunkLoading();
+                            clientPlayer.setDimensionChangeInfo(null);
+                            PacketFactory.sendJavaContainerSetContent(wrapper.user(), inventoryTracker.getInventoryContainer()); // Java 客户端重生时总会重置物品栏。重新发送
+                            inventoryTracker.getInventoryContainer().sendSelectedHotbarSlotToClient(); // Java 客户端重生时总会重置选中的快捷栏槽位。重新发送
+                            spectatorCamera.restorePresentationAfterClientReset();
+                        }
                     }
                     wrapper.cancel();
 

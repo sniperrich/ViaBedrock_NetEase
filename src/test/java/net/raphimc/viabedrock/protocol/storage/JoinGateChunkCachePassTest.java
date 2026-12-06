@@ -28,4 +28,12 @@ class JoinGateChunkCachePassTest {
         assertTrue(JoinGate.dropsClientboundBeforeLogin(ClientboundPackets26_1.FORGET_LEVEL_CHUNK));
         assertFalse(JoinGate.passesClientboundBeforeLogin(ClientboundPackets26_1.LEVEL_CHUNK_WITH_LIGHT));
     }
+
+    @Test
+    void respawnBeforeLoginIsDroppedInsteadOfQueuedUntilOpen() {
+        // Replaying a pre-LOGIN RESPAWN after PLAYER_LOADED opens a second
+        // LevelLoadingScreen without a matching chunk load start.
+        assertTrue(JoinGate.dropsClientboundBeforeLogin(ClientboundPackets26_1.RESPAWN));
+        assertFalse(JoinGate.passesClientboundBeforeLogin(ClientboundPackets26_1.RESPAWN));
+    }
 }

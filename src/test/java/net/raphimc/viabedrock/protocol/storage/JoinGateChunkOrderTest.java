@@ -99,6 +99,15 @@ class JoinGateChunkOrderTest {
         assertFalse(this.gate.isOpen());
     }
 
+    @Test
+    void respawnBeforeLoginIsDroppedAndNeverReplayedWhenGateOpens() throws Exception {
+        assertTrue(this.gate.interceptClientbound(ClientboundPackets26_1.RESPAWN, this.packet(ClientboundPackets26_1.RESPAWN)));
+        this.gate.onPlayerChunkSent();
+        this.gate.onPlayerLoaded();
+        assertTrue(this.gate.isOpen());
+        assertNull(this.channel.readOutbound(), "pre-LOGIN RESPAWN must not be replayed after PLAYER_LOADED");
+    }
+
     private void assertUnloadThenReloadOrder() throws Exception {
         final int[][] columns = {{-7, 13}, {-6, 13}, {-5, 13}, {-6, 14}, {-5, 14}};
         final Set<Long> clientColumns = new HashSet<>();

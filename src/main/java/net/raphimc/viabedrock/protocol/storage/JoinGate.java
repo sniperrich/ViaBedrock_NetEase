@@ -62,7 +62,8 @@ public class JoinGate extends StoredObject {
             ClientboundPackets26_1.KEEP_ALIVE,
             ClientboundPackets26_1.LEVEL_CHUNK_WITH_LIGHT,
             ClientboundPackets26_1.LIGHT_UPDATE,
-            ClientboundPackets26_1.PING
+            ClientboundPackets26_1.PING,
+            ClientboundPackets26_1.RESPAWN
     );
     private static final EnumSet<ClientboundPackets26_1> PASS_CLIENTBOUND_BEFORE_OPEN = EnumSet.of(
             ClientboundPackets26_1.LOGIN,
@@ -487,6 +488,7 @@ public class JoinGate extends StoredObject {
             return;
         }
 
+        boolean flushedRespawn = false;
         final Iterator<ClientboundEntry> iterator = this.clientboundQueue.iterator();
         while (iterator.hasNext()) {
             final ClientboundEntry queuedPacket = iterator.next();
@@ -495,9 +497,21 @@ public class JoinGate extends StoredObject {
                 final PacketWrapper wrapper = PacketWrapper.create(queuedPacket.packet(), queuedPacket.payload().duplicate(), this.user());
                 wrapper.send(BedrockProtocol.class);
                 this.markQueuedBossBarAddDelivered(queuedPacket);
+                if (queuedPacket.packet() == ClientboundPackets26_1.RESPAWN) {
+                    flushedRespawn = true;
+                }
             } catch (InformativeException ignored) {
             } finally {
                 queuedPacket.payload().release();
+            }
+        }
+        if (flushedRespawn) {
+            // A queued RESPAWN opens a new Java LevelLoadingScreen; reset chunk
+            // loading afterwards so ChunkTracker re-emits LEVEL_CHUNKS_LOAD_START
+            // and the spawn chunk instead of leaving the loading screen stuck.
+            final ChunkTracker chunkTracker = this.user().get(ChunkTracker.class);
+            if (chunkTracker != null) {
+                chunkTracker.resetJavaChunkLoading();
             }
         }
     }
