@@ -167,8 +167,8 @@ public class WorldEffectPackets {
             }
         });
         protocol.registerClientbound(ClientboundBedrockPackets.SPAWN_PARTICLE_EFFECT, ClientboundPackets26_1.LEVEL_PARTICLES, wrapper -> {
-            final Dimension dimension = Dimension.getByValue(wrapper.read(Types.BYTE)); // 维度
-            if (dimension != wrapper.user().get(ChunkTracker.class).getDimension()) {
+            final int dimensionId = wrapper.read(Types.BYTE); // 维度
+            if (!wrapper.user().get(ChunkTracker.class).matchesBedrockDimension(dimensionId)) {
                 wrapper.cancel();
                 return;
             }

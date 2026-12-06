@@ -183,7 +183,8 @@ public class WorldPackets {
                 return;
             }
             final BlockPosition compassPosition = wrapper.read(BedrockTypes.BLOCK_POSITION); // 指南针坐标
-            final Dimension dimension = Dimension.getByValue(wrapper.read(BedrockTypes.VAR_INT)); // 维度
+            final int dimensionId = wrapper.read(BedrockTypes.VAR_INT); // 维度
+            final Dimension dimension = Dimension.resolveForJava(dimensionId);
             if (dimension == null) {
                 wrapper.cancel();
                 return;
@@ -192,7 +193,11 @@ public class WorldPackets {
 
             switch (type) {
                 case WorldSpawn -> {
-                    wrapper.write(Types.GLOBAL_POSITION, new GlobalBlockPosition(dimension.getKey(), compassPosition.x(), compassPosition.y(), compassPosition.z()));
+                    final ChunkTracker chunkTracker = wrapper.user().get(ChunkTracker.class);
+                    final String dimensionKey = chunkTracker != null && chunkTracker.matchesBedrockDimension(dimensionId)
+                            ? chunkTracker.getDimensionKey()
+                            : dimension.getKey();
+                    wrapper.write(Types.GLOBAL_POSITION, new GlobalBlockPosition(dimensionKey, compassPosition.x(), compassPosition.y(), compassPosition.z()));
                     wrapper.write(Types.FLOAT, 0F); // 偏航角
                     wrapper.write(Types.FLOAT, 0F); // 俯仰角
                 }
@@ -205,7 +210,7 @@ public class WorldPackets {
             final InventoryTracker inventoryTracker = wrapper.user().get(InventoryTracker.class);
 
             final int dimensionId = wrapper.read(BedrockTypes.VAR_INT); // 维度
-            final Dimension dimension = Dimension.getByValue(dimensionId);
+            final Dimension dimension = Dimension.resolveForJava(dimensionId);
             if (dimension == null) {
                 ViaBedrock.getPlatform().getLogger().log(Level.WARNING, "Received CHANGE_DIMENSION with invalid dimension id: " + dimensionId);
                 wrapper.cancel();
@@ -227,7 +232,7 @@ public class WorldPackets {
             final String resolvedKey = ExperimentalFeatures.dispatchResolveDimensionKey(dimension, oldChunkTracker);
             final String dimensionKey = resolvedKey != null ? resolvedKey : dimension.getKey();
 
-            final ChunkTracker chunkTracker = new ChunkTracker(wrapper.user(), dimension, dimensionKey);
+            final ChunkTracker chunkTracker = new ChunkTracker(wrapper.user(), dimension, dimensionKey, dimensionId);
             wrapper.user().put(chunkTracker);
             final EntityTracker oldEntityTracker = wrapper.user().get(EntityTracker.class);
             final ClientPlayerEntity clientPlayer = oldEntityTracker.getClientPlayer();
@@ -298,8 +303,8 @@ public class WorldPackets {
 
             final int chunkX = wrapper.read(BedrockTypes.VAR_INT); // 区块 x
             final int chunkZ = wrapper.read(BedrockTypes.VAR_INT); // 区块 z
-            final Dimension dimension = Dimension.getByValue(wrapper.read(BedrockTypes.VAR_INT)); // 维度
-            if (dimension != chunkTracker.getDimension()) {
+            final int dimensionId = wrapper.read(BedrockTypes.VAR_INT); // 维度
+            if (!chunkTracker.matchesBedrockDimension(dimensionId)) {
                 return;
             }
             final int sectionCount = wrapper.read(BedrockTypes.UNSIGNED_VAR_INT); // 子区块数量
@@ -442,8 +447,8 @@ public class WorldPackets {
             final boolean cachingEnabled = wrapper.read(Types.BOOLEAN); // 是否启用缓存
             final boolean subChunkV2168 = BedrockWire.applies(BedrockDeviation.SUB_CHUNK_PACKET_V2168);
             final boolean segmentedHeightMap = BedrockWire.applies(BedrockDeviation.SUB_CHUNK_HEIGHTMAP_SEGMENTS);
-            final Dimension dimension = Dimension.getByValue(wrapper.read(BedrockTypes.VAR_INT)); // 维度
-            if (dimension != chunkTracker.getDimension()) {
+            final int dimensionId = wrapper.read(BedrockTypes.VAR_INT); // 维度
+            if (!chunkTracker.matchesBedrockDimension(dimensionId)) {
                 return;
             }
             final BlockPosition center;

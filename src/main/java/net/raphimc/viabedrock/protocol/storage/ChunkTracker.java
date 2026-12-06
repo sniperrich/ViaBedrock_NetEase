@@ -85,6 +85,7 @@ public class ChunkTracker extends StoredObject {
 
     private final Dimension dimension;
     private final String dimensionKey;
+    private final int bedrockDimensionId;
     private final int minY;
     private final int worldHeight;
     private final int biomePaletteBits;
@@ -110,13 +111,18 @@ public class ChunkTracker extends StoredObject {
     private int remainingSubChunkOffsetsThisTick;
 
     public ChunkTracker(final UserConnection user, final Dimension dimension) {
-        this(user, dimension, dimension.getKey());
+        this(user, dimension, dimension.getKey(), dimension.ordinal());
     }
 
     public ChunkTracker(final UserConnection user, final Dimension dimension, final String dimensionKey) {
+        this(user, dimension, dimensionKey, dimension.ordinal());
+    }
+
+    public ChunkTracker(final UserConnection user, final Dimension dimension, final String dimensionKey, final int bedrockDimensionId) {
         super(user);
         this.dimension = dimension;
         this.dimensionKey = dimensionKey;
+        this.bedrockDimensionId = bedrockDimensionId;
 
         final GameSessionStorage gameSession = user.get(GameSessionStorage.class);
         final CompoundTag registries = gameSession.getJavaRegistries();
@@ -1016,6 +1022,14 @@ public class ChunkTracker extends StoredObject {
         return this.dimensionKey;
     }
 
+    public int getBedrockDimensionId() {
+        return this.bedrockDimensionId;
+    }
+
+    public boolean matchesBedrockDimension(final int dimensionId) {
+        return this.bedrockDimensionId == dimensionId;
+    }
+
     public int getMinY() {
         return this.minY;
     }
@@ -1120,7 +1134,7 @@ public class ChunkTracker extends StoredObject {
             }
 
             final PacketWrapper subChunkRequest = PacketWrapper.create(ServerboundBedrockPackets.SUB_CHUNK_REQUEST, this.user());
-            subChunkRequest.write(BedrockTypes.VAR_INT, this.dimension.ordinal()); // 维度 id
+            subChunkRequest.write(BedrockTypes.VAR_INT, this.bedrockDimensionId); // 维度 id
             if (BedrockWire.applies(BedrockDeviation.SUB_CHUNK_REQUEST_OFFSETS_FIRST)) {
                 // 1001 起先写偏移，基准原点改三个小端 int32
                 subChunkRequest.write(BedrockTypes.UNSIGNED_VAR_INT, group.size()); // 子区块偏移数量

@@ -111,7 +111,8 @@ public class JoinPackets {
         if (wrapper.isCancelled()) return;
         wrapper.cancel();
 
-        wrapper.user().put(new ChunkTracker(wrapper.user(), wrapper.user().get(ChunkTracker.class).getDimension()));
+        final ChunkTracker oldChunkTracker = wrapper.user().get(ChunkTracker.class);
+        wrapper.user().put(new ChunkTracker(wrapper.user(), oldChunkTracker.getDimension(), oldChunkTracker.getDimensionKey(), oldChunkTracker.getBedrockDimensionId()));
         if (wrapper.user().getProtocolInfo().protocolVersion().newerThanOrEqualTo(ProtocolVersion.v1_20_2)) {
             wrapper.user().get(ClientChannelDiscoveryStorage.class).beginConfigurationCycle();
             wrapper.user().get(ClientLightStorage.class).beginConfigurationCycle();
@@ -362,6 +363,7 @@ public class JoinPackets {
                     final Position3f playerPosition = sharedPrefix.playerPosition();
                     final Position2f playerRotation = sharedPrefix.playerRotation();
                     final Dimension dimension = sharedPrefix.dimension();
+                    final int bedrockDimensionId = sharedPrefix.bedrockDimensionId();
                     final GeneratorType generatorType = sharedPrefix.generatorType();
                     final GameType levelGameType = sharedPrefix.levelGameType();
                     final boolean hardcore = sharedPrefix.hardcore();
@@ -519,6 +521,7 @@ public class JoinPackets {
                             blockProperties,
                             hashedRuntimeBlockIds,
                             dimension,
+                            bedrockDimensionId,
                             clientPlayer,
                             serverEngine,
                             vanillaVersion,
@@ -814,6 +817,7 @@ public class JoinPackets {
             BlockProperties[] blockProperties,
             boolean hashedRuntimeBlockIds,
             Dimension dimension,
+            int bedrockDimensionId,
             ClientPlayerEntity clientPlayer,
             String serverEngine,
             String vanillaVersion,
@@ -835,7 +839,7 @@ public class JoinPackets {
         final EntityTracker entityTracker = new EntityTracker(user);
         entityTracker.addEntity(pending.clientPlayer(), false);
         user.put(entityTracker);
-        user.put(new ChunkTracker(user, pending.dimension()));
+        user.put(new ChunkTracker(user, pending.dimension(), pending.dimension().getKey(), pending.bedrockDimensionId()));
 
         sendJavaConfigurationOutputs(user, pending.enabledFeatures(), () -> {
             final PacketWrapper requestChunkRadius = PacketWrapper.create(ServerboundBedrockPackets.REQUEST_CHUNK_RADIUS, user);
@@ -914,7 +918,9 @@ public class JoinPackets {
         wrapper.read(BedrockTypes.LONG_LE); // 种子
         wrapper.read(BedrockTypes.SHORT_LE); // 出生生物群系类型
         wrapper.read(BedrockTypes.STRING); // 自定义生物群系名称
-        final Dimension dimension = Dimension.values()[wrapper.read(BedrockTypes.VAR_INT)]; // 维度
+        final int bedrockDimensionId = wrapper.read(BedrockTypes.VAR_INT); // 维度
+        final Dimension resolvedDimension = Dimension.resolveForJava(bedrockDimensionId);
+        final Dimension dimension = resolvedDimension != null ? resolvedDimension : Dimension.OVERWORLD;
         final GeneratorType generatorType = GeneratorType.getByValue(wrapper.read(BedrockTypes.VAR_INT), GeneratorType.Undefined); // 生成器 id
         final GameType levelGameType = GameTypeRewriter.fromWire(wrapper.read(BedrockTypes.VAR_INT)); // 世界游戏模式
         final boolean hardcore = wrapper.read(Types.BOOLEAN); // 极限模式
@@ -982,6 +988,7 @@ public class JoinPackets {
                 playerPosition,
                 playerRotation,
                 dimension,
+                bedrockDimensionId,
                 generatorType,
                 levelGameType,
                 hardcore,
@@ -1050,6 +1057,7 @@ public class JoinPackets {
             Position3f playerPosition,
             Position2f playerRotation,
             Dimension dimension,
+            int bedrockDimensionId,
             GeneratorType generatorType,
             GameType levelGameType,
             boolean hardcore,

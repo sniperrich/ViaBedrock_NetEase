@@ -9,11 +9,13 @@
  */
 package net.raphimc.viabedrock.protocol.packet;
 
+import net.raphimc.viabedrock.protocol.data.enums.Dimension;
 import net.raphimc.viabedrock.protocol.data.enums.bedrock.generated.SubChunkPacket_SubChunkRequestResult;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorldPacketsTest {
@@ -37,5 +39,18 @@ class WorldPacketsTest {
         assertEquals(12, (int) (packed >> 42));
         assertEquals(-2, (int) (packed << 44 >> 44));
         assertEquals(-34, (int) (packed << 22 >> 42));
+    }
+
+    @Test
+    void resolvesNetEaseCustomDimensionsToOverworldWhileRejectingNegativeIds() {
+        assertEquals(Dimension.OVERWORLD, Dimension.resolveForJava(0));
+        assertEquals(Dimension.NETHER, Dimension.resolveForJava(1));
+        assertEquals(Dimension.END, Dimension.resolveForJava(2));
+        // NetEase mini-game arenas (e.g. HeyPixel ArenaPvP) use dimension 3.
+        assertEquals(Dimension.OVERWORLD, Dimension.resolveForJava(3));
+        assertEquals(Dimension.OVERWORLD, Dimension.resolveForJava(4));
+        assertNull(Dimension.resolveForJava(-1));
+        // Strict lookup remains unchanged for vanilla bounds checks.
+        assertNull(Dimension.getByValue(3));
     }
 }

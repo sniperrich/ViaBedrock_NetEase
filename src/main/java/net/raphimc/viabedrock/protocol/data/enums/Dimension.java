@@ -37,6 +37,19 @@ public enum Dimension {
         return values()[value];
     }
 
+    /**
+     * Resolves a Bedrock wire dimension id to a Java-compatible {@link Dimension}.
+     * NetEase mini-game/custom worlds use dimension ids {@code >= 3} (such as {@code 3}
+     * for undefined/arena worlds) with Overworld height and sky semantics.
+     */
+    public static Dimension resolveForJava(final int bedrockDimensionId) {
+        final Dimension exact = getByValue(bedrockDimensionId);
+        if (exact != null) {
+            return exact;
+        }
+        return bedrockDimensionId >= values().length ? OVERWORLD : null;
+    }
+
     private final String key;
     private final String altKey;
 
