@@ -172,4 +172,29 @@ class OffhandPromotionStateTest {
         assertFalse(state.shouldRetryRestore());
     }
 
+    @Test
+    void restoreAfterPromotionIsConsumedOnceAndClearedOnRejectOrAbandon() {
+        final OffhandPromotionState state = new OffhandPromotionState();
+        state.markRestoreAfterPromotion();
+        assertFalse(state.consumeRestoreAfterPromotion());
+
+        state.promotionPending(21);
+        state.markRestoreAfterPromotion();
+        assertTrue(state.promotionConfirmed(21));
+        assertTrue(state.consumeRestoreAfterPromotion());
+        assertFalse(state.consumeRestoreAfterPromotion());
+
+        state.promotionPending(22);
+        state.markRestoreAfterPromotion();
+        assertTrue(state.promotionRejected(22));
+        assertFalse(state.consumeRestoreAfterPromotion());
+
+        state.promotionPending(23);
+        state.markRestoreAfterPromotion();
+        state.abandonRestore();
+        assertFalse(state.isPromotionPending());
+        assertFalse(state.isPromoted());
+        assertFalse(state.consumeRestoreAfterPromotion());
+    }
+
 }

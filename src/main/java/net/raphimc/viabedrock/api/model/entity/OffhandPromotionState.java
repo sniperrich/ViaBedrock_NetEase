@@ -25,6 +25,7 @@ final class OffhandPromotionState {
     private Integer promotionRequestId;
     private Integer restoreRequestId;
     private int restoreRequestAge = -1;
+    private boolean restoreAfterPromotion;
 
     /**
      * 仅在 MOT 接受静默 F 键交换之后才为 true。PENDING 仍会在物理上占用
@@ -94,6 +95,19 @@ final class OffhandPromotionState {
         this.promotionRequestId = requestId;
         this.restoreRequestId = null;
         this.restoreRequestAge = -1;
+        this.restoreAfterPromotion = false;
+    }
+
+    void markRestoreAfterPromotion() {
+        if (this.phase == Phase.PROMOTION_PENDING) {
+            this.restoreAfterPromotion = true;
+        }
+    }
+
+    boolean consumeRestoreAfterPromotion() {
+        final boolean restore = this.restoreAfterPromotion;
+        this.restoreAfterPromotion = false;
+        return restore;
     }
 
     boolean promotionConfirmed(final Integer requestId) {
@@ -121,6 +135,7 @@ final class OffhandPromotionState {
         this.promotionRequestId = null;
         this.restoreRequestId = null;
         this.restoreRequestAge = -1;
+        this.restoreAfterPromotion = false;
         return true;
     }
 
@@ -190,6 +205,7 @@ final class OffhandPromotionState {
         this.promotionRequestId = null;
         this.restoreRequestId = null;
         this.restoreRequestAge = -1;
+        this.restoreAfterPromotion = false;
     }
 
     private boolean matchesRestoringRequest(final Integer requestId) {

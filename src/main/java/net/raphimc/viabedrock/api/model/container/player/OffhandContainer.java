@@ -43,7 +43,7 @@ public class OffhandContainer extends InventorySubContainer {
     @Override
     protected void onSlotChanged(final int slot, final BedrockItem oldItem, final BedrockItem newItem) {
         super.onSlotChanged(slot, oldItem, newItem);
-        if (slot == 0) {
+        if (slot == 0 && shouldSendOffhandEquipmentUpdate(oldItem, newItem)) {
             final PacketWrapper mobEquipment = PacketWrapper.create(ServerboundBedrockPackets.MOB_EQUIPMENT, this.user);
             mobEquipment.write(BedrockTypes.UNSIGNED_VAR_LONG, this.user.get(EntityTracker.class).getClientPlayer().runtimeId()); // 实体运行时 ID
             mobEquipment.write(this.user.get(ItemRewriter.class).newItemType(), newItem); // 物品
@@ -52,6 +52,19 @@ public class OffhandContainer extends InventorySubContainer {
             mobEquipment.write(Types.BYTE, this.containerId); // 容器 ID
             mobEquipment.sendToServer(BedrockProtocol.class);
         }
+    }
+
+    static boolean shouldSendOffhandEquipmentUpdate(final BedrockItem oldItem, final BedrockItem newItem) {
+        if (oldItem == null) {
+            return newItem != null && !newItem.isEmpty();
+        }
+        if (newItem == null) {
+            return !oldItem.isEmpty();
+        }
+        if (oldItem.isEmpty() && newItem.isEmpty()) {
+            return false;
+        }
+        return oldItem.isDifferent(newItem) || oldItem.amount() != newItem.amount();
     }
 
 }

@@ -540,8 +540,14 @@ public class ExperimentalFeatures {
         }
         final ItemUseHandContext motHandContext = motContextForOffhandUse(user, clientPlayer, handContext, itemRewriter);
         if (motHandContext == null) {
-            PacketFactory.sendJavaContainerSetContent(user, user.get(InventoryTracker.class).getInventoryContainer());
-            PacketFactory.sendJavaContainerSetContent(user, user.get(InventoryTracker.class).getOffhandContainer());
+            if (clientPlayer.isOffhandPromotionPending()) {
+                // 静默提升交换已发出且本地镜像已交换；切勿把临时镜像推送给 Java 客户端。
+                // 本次 USE_ITEM 未进入持续使用状态，确认后立即自动恢复，避免副手与快捷栏永久锁死。
+                clientPlayer.markRestoreOffhandAfterPromotion();
+            } else {
+                PacketFactory.sendJavaContainerSetContent(user, user.get(InventoryTracker.class).getInventoryContainer());
+                PacketFactory.sendJavaContainerSetContent(user, user.get(InventoryTracker.class).getOffhandContainer());
+            }
             syncJavaUsingItem(user, clientPlayer);
             return;
         }
@@ -896,8 +902,9 @@ public class ExperimentalFeatures {
     }
 
     /**
-     * MOT 事务类型 3 还会比较并消耗选中的主手物品堆。实体交互允许副手为空，
-     * 因此它有意不套用上面物品使用的空堆校验。
+     * MOT 事务类型 3 还会比较并消耗选中的主手物品堆。
+     * 原版 Java 客户端在右键实体时，无论副手是否为空，都会在 MAIN_HAND 之后紧接着发送一次
+     * OFF_HAND 的 INTERACT。空副手绝不能触发静默交换，否则会把主手物品换进副手并锁死快捷栏。
      */
     public static ItemUseHandContext motContextForEntityInteraction(final UserConnection user,
                                                                     final ClientPlayerEntity clientPlayer,
@@ -906,10 +913,25 @@ public class ExperimentalFeatures {
         if (!ViaBedrock.getConfig().shouldEmulateNetEaseClient() || hand == InteractionHand.MAIN_HAND) {
             return handContext;
         }
-        if (!ViaBedrock.getConfig().shouldEnableExperimentalFeatures()) {
+        if (!shouldPromoteEntityInteractionOffhand(
+                ViaBedrock.getConfig().shouldEmulateNetEaseClient(),
+                ViaBedrock.getConfig().shouldEnableExperimentalFeatures(),
+                hand,
+                handContext.item())) {
             return null;
         }
         return promoteOffhandContext(user, clientPlayer);
+    }
+
+    static boolean shouldPromoteEntityInteractionOffhand(final boolean emulateNetEaseClient,
+                                                         final boolean experimentalFeaturesEnabled,
+                                                         final InteractionHand hand,
+                                                         final BedrockItem offhandItem) {
+        return emulateNetEaseClient
+                && experimentalFeaturesEnabled
+                && hand == InteractionHand.OFF_HAND
+                && offhandItem != null
+                && !offhandItem.isEmpty();
     }
 
     private static ItemUseHandContext promoteOffhandContext(final UserConnection user, final ClientPlayerEntity clientPlayer) {
@@ -1055,9 +1077,10 @@ public class ExperimentalFeatures {
         if (Boolean.TRUE.equals(accepted)) {
             if (clientPlayer.markOffhandPromotionConfirmed(requestId)) {
                 // MOT 已拿到提升后的主手，现在刷出排队的 ATTACK/INTERACT。
-                // 保持 PROMOTED，好让后续的 USE_ITEM 仍能重映射 OFF_HAND；
-                // 该次使用结束时再做恢复。
                 EntityInteractionPacketSender.flushDeferred(user, clientPlayer);
+                if (clientPlayer.consumeRestoreOffhandAfterPromotion() && !clientPlayer.isUsingItem()) {
+                    restorePromotedOffhand(user, clientPlayer);
+                }
             }
             return;
         }

@@ -143,25 +143,34 @@ public class EntityPackets {
                 final EntityTypes1_21_11 javaEntityType = BedrockProtocol.MAPPINGS.getBedrockToJavaEntities().get(type);
                 if (javaEntityType != null) {
                     entity = entityTracker.addEntity(entityUniqueId, entityRuntimeId, type, javaEntityType);
-                } else if (gameSession.getAvailableEntityIdentifiers().contains(type)) {
-                    final ResourcePackStorage resourcePackStorage = wrapper.user().get(ResourcePackStorage.class);
-                    final EntityDefinitions.EntityDefinition entityDefinition = resourcePackStorage.getEntities().get(type);
-                    if (entityDefinition != null) {
-                        if (resourcePackStorage.isLoadedOnJavaClient()) {
-                            entity = new CustomEntity(wrapper.user(), entityUniqueId, entityRuntimeId, type, entityTracker.getNextJavaEntityId(), entityDefinition);
-                            entityTracker.addEntity(entity);
-                        } else {
-                            entity = entityTracker.addEntity(entityUniqueId, entityRuntimeId, type, EntityTypes1_21_11.PIG);
-                        }
-                    } else {
-                        ViaBedrock.getPlatform().getLogger().log(Level.WARNING, "Missing bedrock entity type: " + type);
-                        wrapper.cancel();
-                        return;
-                    }
                 } else {
-                    ViaBedrock.getPlatform().getLogger().log(Level.WARNING, "Unknown bedrock entity type: " + type);
-                    wrapper.cancel();
-                    return;
+                    final boolean inAvailableIdentifiers = gameSession.getAvailableEntityIdentifiers().contains(type);
+                    final ResourcePackStorage resourcePackStorage = wrapper.user().get(ResourcePackStorage.class);
+                    final EntityDefinitions.EntityDefinition entityDefinition = inAvailableIdentifiers ? resourcePackStorage.getEntities().get(type) : null;
+                    if (entityDefinition != null && resourcePackStorage.isLoadedOnJavaClient()) {
+                        entity = new CustomEntity(wrapper.user(), entityUniqueId, entityRuntimeId, type, entityTracker.getNextJavaEntityId(), entityDefinition);
+                        entityTracker.addEntity(entity);
+                    } else {
+                        final EntityTypes1_21_11 fallbackType = fallbackCustomEntityType(
+                                type,
+                                inAvailableIdentifiers,
+                                entityDefinition != null,
+                                ViaBedrock.getConfig().shouldEmulateNetEaseClient());
+                        if (fallbackType != null) {
+                            if (entityDefinition == null) {
+                                ViaBedrock.getPlatform().getLogger().log(Level.FINE, "Spawning custom bedrock entity " + type + " as fallback " + fallbackType);
+                            }
+                            entity = entityTracker.addEntity(entityUniqueId, entityRuntimeId, type, fallbackType);
+                        } else if (inAvailableIdentifiers) {
+                            ViaBedrock.getPlatform().getLogger().log(Level.WARNING, "Missing bedrock entity type: " + type);
+                            wrapper.cancel();
+                            return;
+                        } else {
+                            ViaBedrock.getPlatform().getLogger().log(Level.WARNING, "Unknown bedrock entity type: " + type);
+                            wrapper.cancel();
+                            return;
+                        }
+                    }
                 }
             }
             entity.setPosition(position);
@@ -928,6 +937,28 @@ public class EntityPackets {
     }
 
     record JavaAnimate(Entity entity, AnimateAction action) {
+    }
+
+    static EntityTypes1_21_11 fallbackCustomEntityType(final String type,
+                                                       final boolean inAvailableEntityIdentifiers,
+                                                       final boolean hasEntityDefinition,
+                                                       final boolean emulateNetEaseClient) {
+        if (inAvailableEntityIdentifiers && hasEntityDefinition) {
+            return emulateNetEaseClient ? EntityTypes1_21_11.VILLAGER : EntityTypes1_21_11.PIG;
+        }
+        if ((emulateNetEaseClient && (inAvailableEntityIdentifiers || isCustomEntityIdentifier(type)))
+                || (inAvailableEntityIdentifiers && isCustomEntityIdentifier(type))) {
+            return EntityTypes1_21_11.VILLAGER;
+        }
+        return null;
+    }
+
+    static boolean isCustomEntityIdentifier(final String type) {
+        if (type == null || type.isEmpty()) {
+            return false;
+        }
+        final int colon = type.indexOf(':');
+        return colon > 0 && !"minecraft".equals(type.substring(0, colon));
     }
 
 }

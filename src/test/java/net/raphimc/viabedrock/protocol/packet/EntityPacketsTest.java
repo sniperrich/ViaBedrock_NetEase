@@ -366,6 +366,22 @@ class EntityPacketsTest {
         );
     }
 
+    @Test
+    void fallsBackCustomNetEaseEntitiesToVillagerWhenDefinitionIsMissing() {
+        assertAll(
+                () -> assertEquals(EntityTypes1_21_11.VILLAGER, EntityPackets.fallbackCustomEntityType("heypixel:npc_arenapvp", true, false, true)),
+                () -> assertEquals(EntityTypes1_21_11.VILLAGER, EntityPackets.fallbackCustomEntityType("heypixel:npc_bedwars", false, false, true)),
+                () -> assertEquals(EntityTypes1_21_11.VILLAGER, EntityPackets.fallbackCustomEntityType("heypixel:npc_skywars", true, true, true)),
+                () -> assertEquals(EntityTypes1_21_11.VILLAGER, EntityPackets.fallbackCustomEntityType("heypixel:npc_tarkov", true, false, false)),
+                () -> assertEquals(EntityTypes1_21_11.PIG, EntityPackets.fallbackCustomEntityType("custom:mob", true, true, false)),
+                () -> assertNull(EntityPackets.fallbackCustomEntityType("minecraft:unknown_mob", true, false, false)),
+                () -> assertNull(EntityPackets.fallbackCustomEntityType("minecraft:unknown_mob", false, false, true)),
+                () -> assertTrue(EntityPackets.isCustomEntityIdentifier("heypixel:npc_arenapvp")),
+                () -> assertFalse(EntityPackets.isCustomEntityIdentifier("minecraft:villager")),
+                () -> assertFalse(EntityPackets.isCustomEntityIdentifier("plain_name"))
+        );
+    }
+
     private static Entity minecart(final EntityTypes1_21_11 javaType) {
         return new Entity(null, 1L, 2L, "minecraft:minecart", 3, UUID.randomUUID(), javaType);
     }

@@ -731,7 +731,7 @@ public class InventoryPackets {
             if (clientPlayer != null && shouldBlockNetEaseHotbarChange(
                     ViaBedrock.getConfig().shouldEmulateNetEaseClient(),
                     clientPlayer.isUsingItem(),
-                    clientPlayer.isOffhandPromoted())) {
+                    clientPlayer.isOffhandPromoted() || clientPlayer.isOffhandPromotionPending())) {
                 wrapper.cancel();
                 wrapper.user().get(InventoryTracker.class).getInventoryContainer().sendSelectedHotbarSlotToClient();
                 return;

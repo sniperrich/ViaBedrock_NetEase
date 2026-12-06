@@ -17,13 +17,17 @@
  */
 package net.raphimc.viabedrock.experimental;
 
+import net.raphimc.viabedrock.protocol.data.enums.java.generated.InteractionHand;
+import net.raphimc.viabedrock.protocol.model.BedrockItem;
 import net.raphimc.viabedrock.protocol.packet.ItemStackResponseLayout;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OffhandRestoreResponseTest {
 
@@ -48,6 +52,18 @@ class OffhandRestoreResponseTest {
         assertEquals(Boolean.TRUE, ExperimentalFeatures.restoreResponseAccepted(accepted, 37));
         assertEquals(Boolean.FALSE, ExperimentalFeatures.restoreResponseAccepted(rejected, 37));
         assertNull(ExperimentalFeatures.restoreResponseAccepted(ambiguous, 37));
+    }
+
+    @Test
+    void doesNotPromoteEmptyOffhandOnEntityInteraction() {
+        final BedrockItem goldenApple = new BedrockItem(322, (short) 0, (byte) 1);
+
+        assertFalse(ExperimentalFeatures.shouldPromoteEntityInteractionOffhand(true, true, InteractionHand.OFF_HAND, BedrockItem.empty()));
+        assertFalse(ExperimentalFeatures.shouldPromoteEntityInteractionOffhand(true, true, InteractionHand.OFF_HAND, null));
+        assertFalse(ExperimentalFeatures.shouldPromoteEntityInteractionOffhand(true, true, InteractionHand.MAIN_HAND, goldenApple));
+        assertFalse(ExperimentalFeatures.shouldPromoteEntityInteractionOffhand(false, true, InteractionHand.OFF_HAND, goldenApple));
+        assertFalse(ExperimentalFeatures.shouldPromoteEntityInteractionOffhand(true, false, InteractionHand.OFF_HAND, goldenApple));
+        assertTrue(ExperimentalFeatures.shouldPromoteEntityInteractionOffhand(true, true, InteractionHand.OFF_HAND, goldenApple));
     }
 
 }

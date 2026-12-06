@@ -1011,6 +1011,14 @@ public class ClientPlayerEntity extends PlayerEntity {
         this.offhandRestoreIdentity.clear();
     }
 
+    public void markRestoreOffhandAfterPromotion() {
+        this.offhandPromotionState.markRestoreAfterPromotion();
+    }
+
+    public boolean consumeRestoreOffhandAfterPromotion() {
+        return this.offhandPromotionState.consumeRestoreAfterPromotion();
+    }
+
     public boolean markOffhandPromotionConfirmed(final Integer requestId) {
         return this.offhandPromotionState.promotionConfirmed(requestId);
     }

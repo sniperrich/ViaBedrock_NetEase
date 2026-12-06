@@ -58,6 +58,7 @@ import net.raphimc.viabedrock.protocol.data.enums.Direction;
 import net.raphimc.viabedrock.protocol.data.enums.bedrock.generated.*;
 import net.raphimc.viabedrock.protocol.data.enums.java.*;
 import net.raphimc.viabedrock.protocol.data.enums.java.generated.*;
+import net.raphimc.viabedrock.protocol.model.BedrockItem;
 import net.raphimc.viabedrock.protocol.model.Position2f;
 import net.raphimc.viabedrock.protocol.model.Position3f;
 import net.raphimc.viabedrock.protocol.rewriter.BlockStateRewriter;
@@ -750,9 +751,20 @@ public class ClientPlayerPackets {
                     wrapper.user(), clientPlayer, hand);
             if (handContext == null) {
                 wrapper.cancel();
+                if (hand == InteractionHand.OFF_HAND && clientPlayer.isOffhandPromotionPending()) {
+                    // 静默提升交换仍在等待服务端确认：不要把临时交换后的镜像推送给 Java，
+                    // 改为把这次实体交互排队，并在提升确认后自动刷出并恢复副手。
+                    EntityInteractionPacketSender.enqueueDeferred(clientPlayer, entity,
+                            ItemUseOnActorInventoryTransaction_ActionType.Interact.getValue(), clickPosition);
+                    clientPlayer.markRestoreOffhandAfterPromotion();
+                    return;
+                }
                 final InventoryTracker inventoryTracker = wrapper.user().get(InventoryTracker.class);
-                PacketFactory.sendJavaContainerSetContent(wrapper.user(), inventoryTracker.getInventoryContainer());
-                PacketFactory.sendJavaContainerSetContent(wrapper.user(), inventoryTracker.getOffhandContainer());
+                final BedrockItem offhandItem = inventoryTracker.getOffhandContainer().getItem(0);
+                if (hand != InteractionHand.OFF_HAND || (offhandItem != null && !offhandItem.isEmpty())) {
+                    PacketFactory.sendJavaContainerSetContent(wrapper.user(), inventoryTracker.getInventoryContainer());
+                    PacketFactory.sendJavaContainerSetContent(wrapper.user(), inventoryTracker.getOffhandContainer());
+                }
                 return;
             }
             // 实体交互的挥手不是攻击：登记来源，避免后续 Swing 被当成攻击写入 MissedSwing。
